@@ -397,8 +397,14 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                     }),
 
 #if !UNITY_EDITOR
-                // Each /me/profile payload carries profile_seq, one more than the last. Two values set in
-                // separate batch windows: the second is set only once the first has gone out.
+                // Each /me/profile request carries profile_seq, one more than the last. ProfileSeqLogPredicate
+                // watches Teak's request.send log events:
+                //   1. Here: set automated_test_number to a random V.
+                //   2. The request carrying V goes out: note its profile_seq S, then set V+1. Setting it only
+                //      now puts V+1 in its own request instead of batching it with V.
+                //   3. The request carrying V+1 must carry S+1. A missing profile_seq fails.
+                // Requests carrying neither value (and retries of V's) stay Pending. If an identify gives
+                // the player a new profile in between, the count restarts at 1; that re-anchors once.
                 TestBuilder.Build("Profile Sequence Increments", this)
                     .ExcludeWebGL()
                     .WhenStarted((Action<Test.TestState> state) => {
@@ -408,9 +414,12 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                     .ExpectLogEvent(this.ProfileSeqLogPredicate),
 #endif
 
-                // A comma-decimal culture must not change what Teak reads or writes. The reward arrives the
-                // way native delivers it, as a JSON string into the SDK's own parse path.
-                TestBuilder.Build("Decimal Parse and Send in de-DE", this)
+#if !UNITY_EDITOR
+                // A comma-decimal culture must not change what Teak reads or writes. The dashboard
+                // notification's reward has a fractional quantity, and it carries decimal personalization
+                // data: the push is tapped, its reward claimed and read back, and the local_notify request
+                // checked for what was sent.
+                TestBuilder.Build("Decimal Reward and Send in de-DE", this)
                     .ExcludeWebGL()
                     .WhenStarted((Action<Test.TestState> state) => {
                         this.testContext["originalCulture"] = CultureInfo.CurrentCulture;
@@ -427,23 +436,14 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                             return;
                         }
 
-                        Teak.Instance.SendMessage("RewardClaimAttempt", DecimalRewardJson);
-#if UNITY_EDITOR
-                        // Schedule is a no-op in the editor, so check the serializer it would hand to native.
-                        string sent = MiniJSON.Teak.Json.Serialize(this.DecimalPersonalizationData);
-                        Debug.Log("[TestDriver] Personalization data serialized as " + sent);
-                        state(sent == "{\"" + DecimalPersonalizationKey + "\":0.1}" ? Test.TestState.Passed : Test.TestState.Failed);
-#else
-                        this.StartCoroutine(Teak.Notification.Schedule("test_none", 600, this.DecimalPersonalizationData, (Teak.Notification.Reply reply) => {
+                        this.StartCoroutine(Teak.Notification.Schedule(DecimalRewardSchedule, 5, this.DecimalPersonalizationData, (Teak.Notification.Reply reply) => {
                             if (reply.Error || reply.ScheduleIds == null || reply.ScheduleIds.Count == 0) {
-                                this.FailCurrentTest("schedule with decimal personalization failed: " + reply);
+                                this.FailCurrentTest("scheduling " + DecimalRewardSchedule + " failed: " + reply);
                                 return;
                             }
-                            // Nothing should fire from this later in the suite.
-                            this.StartCoroutine(TeakNotification.CancelScheduledNotification(reply.ScheduleIds[0], (TeakNotification.Reply cancelReply) => {}));
+                            Utils.BackgroundApp();
                             state(Test.TestState.Passed);
                         }));
-#endif
                     })
                     .ExpectReward((TeakReward reward, Action<Test.TestState> state) => {
                         object small = null, large = null;
@@ -455,7 +455,6 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                         state(small is double && (double) small == 0.1 && large is double && (double) large == 1000.0 ?
                               Test.TestState.Passed : Test.TestState.Failed);
                     })
-#if !UNITY_EDITOR
                     .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
                         // iOS logs the endpoint without ".json", Android with it.
                         Dictionary<string, object> payload = RequestPayload(logEvent, "/me/local_notify", "/me/local_notify.json");
@@ -468,13 +467,13 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                         Debug.Log("[TestDriver] local_notify sent " + DecimalPersonalizationKey + "=" + DescribeNumber(sent));
                         state(sent is double && (double) sent == 0.1 ? Test.TestState.Passed : Test.TestState.Failed);
                     })
-#endif
                     .WhenFinished(() => {
                         object original;
                         if (this.testContext.TryGetValue("originalCulture", out original)) {
                             CultureInfo.CurrentCulture = original as CultureInfo;
                         }
                     }),
+#endif
 
                 TestBuilder.Build("Notification with Non-Teak Deep Link (backgrounded)", this)
 #if !TEAK_4_1_OR_NEWER
@@ -782,10 +781,9 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
         get { return new Dictionary<string, object> { { DecimalPersonalizationKey, 0.1 } }; }
     }
 
-    // Shaped like the claim reply native hands to Teak.RewardClaimAttempt, with decimal quantities.
-    const string DecimalRewardJson = "{\"teakRewardId\":\"cleanroom-decimal-reward\",\"status\":\"grant_reward\"," +
-        "\"teakScheduleName\":\"cleanroom_decimal\",\"teakCreativeName\":\"cleanroom_decimal\",\"teakChannelName\":\"android_push\"," +
-        "\"reward\":{\"coins\":0.1,\"gems\":1e3}}";
+    // On the dashboard, with a reward bundle of 0.1 coins and 1000 gems. Fractional quantities need
+    // the game's decimal rewards feature.
+    const string DecimalRewardSchedule = "test_decimal_reward";
 
     // Identify requests that don't carry an email (e.g. the earlier push-token refresh) aren't the
     // one under test, so they stay Pending rather than throwing on a missing key.
