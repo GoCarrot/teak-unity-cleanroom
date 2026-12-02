@@ -129,6 +129,19 @@ If the app dies before the suite finishes, the run stops, the test it died in is
 
 Logs, the driver's result bundle and `results.json` go to `build/ios-suite/<time>/`. `script/ios-suite --help` has the options.
 
+## Running the suite unattended on Android ##
+
+`rake test:android` installs the last Android build fresh, runs the whole TestDriver suite with nobody touching the device, and prints every test's result. It follows logcat and does what a player would: answers the notification permission prompt, taps each notification Teak displays, and comes back from Settings.
+
+* `rake package:download package:import config:all build:android:local test:android`, with one device attached or `ANDROID_SERIAL=<serial>`.
+* It needs a development build (the default `BUILD_TYPE`): Teak only logs to logcat in one.
+* It taps notifications in the shade by the app's own layouts, so a notification another app posts is never tapped.
+* Play Protect can hold the install with "Send app for a security check?" until someone answers. The runner answers Don't send.
+
+If the app's process ends, or comes back as a new one, before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. An adb call that hangs for 120s also stops the run.
+
+Logcat and `results.json` go to `build/android-suite/<time>/`. `script/android-suite --help` has the options.
+
 ## Tapping universal links in Safari ##
 
 `script/safari-links --app <built .app> --device <udid>` (UDID as in `xcrun xctrace list devices`; build with `IOS_DEVICE=<udid> rake ios:build ios:device_app`, as for `test:ios`).
