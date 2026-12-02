@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 using TeakCleanroomExtensions;
@@ -395,6 +396,76 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                         }));
                     }),
 
+#if !UNITY_EDITOR
+                // Each /me/profile request carries profile_seq, one more than the last. See ProfileSeqIncrements.
+                TestBuilder.Build("Profile Sequence Increments", this)
+                    .ExcludeWebGL()
+                    .WhenStarted((Action<Test.TestState> state) => {
+                        this.StartCoroutine(this.ProfileSeqIncrements(state));
+                    }),
+#endif
+
+#if !UNITY_EDITOR
+                // A comma-decimal culture must not change what Teak reads or writes. The dashboard
+                // notification's reward has a fractional quantity, and it carries decimal personalization
+                // data: the push is tapped, its reward claimed and read back, and the local_notify request
+                // checked for what was sent.
+                TestBuilder.Build("Decimal Reward and Send in de-DE", this)
+                    .ExcludeWebGL()
+                    .WhenStarted((Action<Test.TestState> state) => {
+                        this.testContext["originalCulture"] = CultureInfo.CurrentCulture;
+                        try {
+                            CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+                        } catch (Exception e) {
+                            this.FailCurrentTest("couldn't switch to de-DE: " + e.Message);
+                            return;
+                        }
+                        string separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
+                        Debug.Log("[TestDriver] Culture " + CultureInfo.CurrentCulture.Name + ", decimal separator '" + separator + "'");
+                        if (separator != ",") {
+                            this.FailCurrentTest("de-DE didn't take, decimal separator is '" + separator + "'");
+                            return;
+                        }
+
+                        this.StartCoroutine(Teak.Notification.Schedule(DecimalRewardSchedule, 5, this.DecimalPersonalizationData, (Teak.Notification.Reply reply) => {
+                            if (reply.Error || reply.ScheduleIds == null || reply.ScheduleIds.Count == 0) {
+                                this.FailCurrentTest("scheduling " + DecimalRewardSchedule + " failed: " + reply);
+                                return;
+                            }
+                            Utils.BackgroundApp();
+                            state(Test.TestState.Passed);
+                        }));
+                    })
+                    .ExpectReward((TeakReward reward, Action<Test.TestState> state) => {
+                        object small = null, large = null;
+                        if (reward.Reward != null) {
+                            reward.Reward.TryGetValue("coins", out small);
+                            reward.Reward.TryGetValue("newcoins", out large);
+                        }
+                        Debug.Log("[TestDriver] Decimal reward read coins=" + DescribeNumber(small) + " newcoins=" + DescribeNumber(large));
+                        state(IsNumberEqualTo(small, 0.1) && IsNumberEqualTo(large, 1000.0) ?
+                              Test.TestState.Passed : Test.TestState.Failed);
+                    })
+                    .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
+                        // iOS logs the endpoint without ".json", Android with it.
+                        Dictionary<string, object> payload = RequestPayload(logEvent, "/me/local_notify", "/me/local_notify.json");
+                        if (payload == null) {
+                            state(Test.TestState.Pending);
+                            return;
+                        }
+                        Dictionary<string, object> personalization = payload.GetValueOrDefault("personalization_data") as Dictionary<string, object>;
+                        object sent = personalization == null ? null : personalization.GetValueOrDefault(DecimalPersonalizationKey);
+                        Debug.Log("[TestDriver] local_notify sent " + DecimalPersonalizationKey + "=" + DescribeNumber(sent));
+                        state(IsNumberEqualTo(sent, 0.1) ? Test.TestState.Passed : Test.TestState.Failed);
+                    })
+                    .WhenFinished(() => {
+                        object original;
+                        if (this.testContext.TryGetValue("originalCulture", out original)) {
+                            CultureInfo.CurrentCulture = original as CultureInfo;
+                        }
+                    }),
+#endif
+
                 TestBuilder.Build("Notification with Non-Teak Deep Link (backgrounded)", this)
 #if !TEAK_4_1_OR_NEWER
                     .OnlyIOS()
@@ -603,15 +674,122 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
 #if !TEAK_NOT_AVAILABLE
     /// <summary>The payload of a users.json request.send log event, or null for any other event.</summary>
     static Dictionary<string, object> UsersJsonRequestPayload(TeakLogEvent logEvent) {
+        return RequestPayload(logEvent, "/users.json");
+    }
+
+    /// <summary>The payload of a request.send log event for the given endpoint, or null for any other event.</summary>
+    static Dictionary<string, object> RequestPayload(TeakLogEvent logEvent, params string[] endpoints) {
         if (!"request.send".Equals(logEvent.EventType) || logEvent.EventData == null) {
             return null;
         }
         string endpoint = logEvent.EventData.GetValueOrDefault("endpoint") as string;
-        if (endpoint == null || !endpoint.EndsWith("/users.json")) {
+        if (endpoint == null || !endpoints.Any(e => endpoint.EndsWith(e))) {
             return null;
         }
         return logEvent.EventData.GetValueOrDefault("payload") as Dictionary<string, object>;
     }
+
+    // Whole quantities arrive as integers and fractional ones as doubles. A string fails: it means
+    // something parsed or formatted the number with a culture.
+    static bool IsNumberEqualTo(object value, double expected) {
+        return (value is double || value is long || value is int) &&
+               Convert.ToDouble(value, CultureInfo.InvariantCulture) == expected;
+    }
+
+    static string DescribeNumber(object value) {
+        return value == null ? "(missing)" : Convert.ToString(value, CultureInfo.InvariantCulture) + " (" + value.GetType().Name + ")";
+    }
+
+    /// <summary>Fails the running test now with a reason, rather than at the watchdog.</summary>
+    void FailCurrentTest(string reason) {
+        if (this.testEnumerator != null) {
+            this.testEnumerator.Current.ForceFailure(reason);
+        }
+    }
+
+#if !UNITY_EDITOR
+    // Must exist on the dashboard: Teak drops attributes it doesn't already know. The values are
+    // whole numbers, so they read back exactly after native's JSON round trip.
+    const string ProfileSeqAttribute = "automated_test_number";
+
+    // Both sends have to fit in the test watchdog.
+    const float ProfileSendTimeoutSeconds = 25.0f;
+
+    // Watches Teak's request.send log events for /me/profile:
+    //   1. Set automated_test_number to a random V and wait for the request carrying it; its
+    //      profile_seq is S.
+    //   2. Set V+1 only now, so it goes out in its own request, and wait for that one.
+    //   3. Its profile_seq must be S+1. A missing profile_seq fails.
+    // Requests carrying other values, and retries of one already seen, are ignored.
+    IEnumerator ProfileSeqIncrements(Action<Test.TestState> state) {
+        Dictionary<double, long?> sent = new Dictionary<double, long?>();
+        Action<Dictionary<string, object>> onLogEvent = (Dictionary<string, object> json) => {
+            Dictionary<string, object> payload = RequestPayload(new TeakLogEvent(json), "/me/profile");
+            Dictionary<string, object> numbers = payload == null ? null : payload.GetValueOrDefault("number_attributes") as Dictionary<string, object>;
+            object raw = numbers == null ? null : numbers.GetValueOrDefault(ProfileSeqAttribute);
+            if (raw == null) {
+                return;
+            }
+            double sentValue = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
+            object seqRaw = payload.GetValueOrDefault("profile_seq");
+            Debug.Log("[TestDriver] /me/profile " + ProfileSeqAttribute + "=" + DescribeNumber(raw) + " profile_seq=" + DescribeNumber(seqRaw));
+            if (!sent.ContainsKey(sentValue)) {
+                sent[sentValue] = seqRaw == null ? (long?) null : Convert.ToInt64(seqRaw, CultureInfo.InvariantCulture);
+            }
+        };
+        Teak.Instance.OnLogEvent += onLogEvent;
+        long? first = null, seq = null;
+        double value = UnityEngine.Random.Range(100000, 1000000);
+
+        Teak.Instance.SetNumericAttribute(ProfileSeqAttribute, value);
+        yield return this.WaitForProfileSend(sent, value);
+        string failure = this.ProfileSendFailure(sent, value, out first);
+        if (failure == null) {
+            value += 1;
+            Teak.Instance.SetNumericAttribute(ProfileSeqAttribute, value);
+            yield return this.WaitForProfileSend(sent, value);
+            failure = this.ProfileSendFailure(sent, value, out seq);
+        }
+        if (failure == null) {
+            Debug.Log("[TestDriver] profile_seq " + seq + ", expected " + (first + 1));
+            if (seq != first + 1) {
+                failure = "profile_seq " + seq + ", expected " + (first + 1);
+            }
+        }
+
+        Teak.Instance.OnLogEvent -= onLogEvent;
+        if (failure != null) {
+            UnityEngine.Debug.LogError("[TestDriver] " + failure);
+        }
+        // Reported through state rather than FailCurrentTest: if the watchdog has already moved on,
+        // this must not fail whichever test is running now.
+        state(failure == null ? Test.TestState.Passed : Test.TestState.Failed);
+    }
+
+    string ProfileSendFailure(Dictionary<double, long?> sent, double value, out long? seq) {
+        if (!sent.TryGetValue(value, out seq)) {
+            return "no /me/profile request carried " + ProfileSeqAttribute + "=" + value + " within " + ProfileSendTimeoutSeconds + "s";
+        }
+        return seq == null ? "/me/profile carried no profile_seq" : null;
+    }
+
+    IEnumerator WaitForProfileSend(Dictionary<double, long?> sent, double value) {
+        float deadline = UnityEngine.Time.realtimeSinceStartup + ProfileSendTimeoutSeconds;
+        while (!sent.ContainsKey(value) && UnityEngine.Time.realtimeSinceStartup < deadline) {
+            yield return null;
+        }
+    }
+#endif // !UNITY_EDITOR
+
+    const string DecimalPersonalizationKey = "cleanroom_decimal";
+
+    Dictionary<string, object> DecimalPersonalizationData {
+        get { return new Dictionary<string, object> { { DecimalPersonalizationKey, 0.1 } }; }
+    }
+
+    // On the dashboard, with a reward bundle of 0.1 coins and 1000 newcoins. Fractional quantities need
+    // the game's decimal rewards feature.
+    const string DecimalRewardSchedule = "test_decimal_reward";
 
     // Identify requests that don't carry an email (e.g. the earlier push-token refresh) aren't the
     // one under test, so they stay Pending rather than throwing on a missing key.
