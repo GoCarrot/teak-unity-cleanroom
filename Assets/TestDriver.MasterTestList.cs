@@ -708,11 +708,11 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
     }
 
 #if !UNITY_EDITOR
-    // Must exist on the dashboard: Android drops attributes it doesn't already know. The values are
+    // Must exist on the dashboard: Teak drops attributes it doesn't already know. The values are
     // whole numbers, so they read back exactly after native's JSON round trip.
     const string ProfileSeqAttribute = "automated_test_number";
 
-    // Three sends at most (with a re-anchor) have to fit in the test watchdog.
+    // Both sends have to fit in the test watchdog.
     const float ProfileSendTimeoutSeconds = 25.0f;
 
     // Watches Teak's request.send log events for /me/profile:
@@ -720,8 +720,7 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
     //      profile_seq is S.
     //   2. Set V+1 only now, so it goes out in its own request, and wait for that one.
     //   3. Its profile_seq must be S+1. A missing profile_seq fails.
-    // Requests carrying other values, and retries of one already seen, are ignored. If an identify
-    // gives the player a new profile in between, the count restarts at 1; that re-anchors once.
+    // Requests carrying other values, and retries of one already seen, are ignored.
     IEnumerator ProfileSeqIncrements(Action<Test.TestState> state) {
         Dictionary<double, long?> sent = new Dictionary<double, long?>();
         Action<Dictionary<string, object>> onLogEvent = (Dictionary<string, object> json) => {
@@ -739,33 +738,23 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
             }
         };
         Teak.Instance.OnLogEvent += onLogEvent;
-        string failure = null;
         long? first = null, seq = null;
         double value = UnityEngine.Random.Range(100000, 1000000);
-        bool reanchored = false;
 
         Teak.Instance.SetNumericAttribute(ProfileSeqAttribute, value);
         yield return this.WaitForProfileSend(sent, value);
-        failure = this.ProfileSendFailure(sent, value, out first);
-        while (failure == null) {
+        string failure = this.ProfileSendFailure(sent, value, out first);
+        if (failure == null) {
             value += 1;
             Teak.Instance.SetNumericAttribute(ProfileSeqAttribute, value);
             yield return this.WaitForProfileSend(sent, value);
             failure = this.ProfileSendFailure(sent, value, out seq);
-            if (failure != null) {
-                break;
-            }
+        }
+        if (failure == null) {
             Debug.Log("[TestDriver] profile_seq " + seq + ", expected " + (first + 1));
-            if (seq == 1 && first != 0 && !reanchored) {
-                Debug.Log("[TestDriver] profile_seq restarted at 1, re-anchoring on this send");
-                reanchored = true;
-                first = seq;
-                continue;
-            }
             if (seq != first + 1) {
                 failure = "profile_seq " + seq + ", expected " + (first + 1);
             }
-            break;
         }
 
         Teak.Instance.OnLogEvent -= onLogEvent;
