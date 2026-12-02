@@ -397,21 +397,12 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                     }),
 
 #if !UNITY_EDITOR
-                // Each /me/profile request carries profile_seq, one more than the last. ProfileSeqLogPredicate
-                // watches Teak's request.send log events:
-                //   1. Here: set automated_test_number to a random V.
-                //   2. The request carrying V goes out: note its profile_seq S, then set V+1. Setting it only
-                //      now puts V+1 in its own request instead of batching it with V.
-                //   3. The request carrying V+1 must carry S+1. A missing profile_seq fails.
-                // Requests carrying neither value (and retries of V's) stay Pending. If an identify gives
-                // the player a new profile in between, the count restarts at 1; that re-anchors once.
+                // Each /me/profile request carries profile_seq, one more than the last. See ProfileSeqIncrements.
                 TestBuilder.Build("Profile Sequence Increments", this)
                     .ExcludeWebGL()
                     .WhenStarted((Action<Test.TestState> state) => {
-                        this.SetProfileSeqValue("profileSeqFirstValue", UnityEngine.Random.Range(100000, 1000000));
-                        state(Test.TestState.Passed);
-                    })
-                    .ExpectLogEvent(this.ProfileSeqLogPredicate),
+                        this.StartCoroutine(this.ProfileSeqIncrements(state));
+                    }),
 #endif
 
 #if !UNITY_EDITOR
@@ -449,10 +440,10 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                         object small = null, large = null;
                         if (reward.Reward != null) {
                             reward.Reward.TryGetValue("coins", out small);
-                            reward.Reward.TryGetValue("gems", out large);
+                            reward.Reward.TryGetValue("newcoins", out large);
                         }
-                        Debug.Log("[TestDriver] Decimal reward read coins=" + DescribeNumber(small) + " gems=" + DescribeNumber(large));
-                        state(small is double && (double) small == 0.1 && large is double && (double) large == 1000.0 ?
+                        Debug.Log("[TestDriver] Decimal reward read coins=" + DescribeNumber(small) + " newcoins=" + DescribeNumber(large));
+                        state(IsNumberEqualTo(small, 0.1) && IsNumberEqualTo(large, 1000.0) ?
                               Test.TestState.Passed : Test.TestState.Failed);
                     })
                     .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
@@ -465,7 +456,7 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                         Dictionary<string, object> personalization = payload.GetValueOrDefault("personalization_data") as Dictionary<string, object>;
                         object sent = personalization == null ? null : personalization.GetValueOrDefault(DecimalPersonalizationKey);
                         Debug.Log("[TestDriver] local_notify sent " + DecimalPersonalizationKey + "=" + DescribeNumber(sent));
-                        state(sent is double && (double) sent == 0.1 ? Test.TestState.Passed : Test.TestState.Failed);
+                        state(IsNumberEqualTo(sent, 0.1) ? Test.TestState.Passed : Test.TestState.Failed);
                     })
                     .WhenFinished(() => {
                         object original;
@@ -698,6 +689,13 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
         return logEvent.EventData.GetValueOrDefault("payload") as Dictionary<string, object>;
     }
 
+    // Whole quantities arrive as integers and fractional ones as doubles. A string fails: it means
+    // something parsed or formatted the number with a culture.
+    static bool IsNumberEqualTo(object value, double expected) {
+        return (value is double || value is long || value is int) &&
+               Convert.ToDouble(value, CultureInfo.InvariantCulture) == expected;
+    }
+
     static string DescribeNumber(object value) {
         return value == null ? "(missing)" : Convert.ToString(value, CultureInfo.InvariantCulture) + " (" + value.GetType().Name + ")";
     }
@@ -714,64 +712,83 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
     // whole numbers, so they read back exactly after native's JSON round trip.
     const string ProfileSeqAttribute = "automated_test_number";
 
-    void SetProfileSeqValue(string contextKey, double value) {
-        this.testContext[contextKey] = value;
+    // Three sends at most (with a re-anchor) have to fit in the test watchdog.
+    const float ProfileSendTimeoutSeconds = 25.0f;
+
+    // Watches Teak's request.send log events for /me/profile:
+    //   1. Set automated_test_number to a random V and wait for the request carrying it; its
+    //      profile_seq is S.
+    //   2. Set V+1 only now, so it goes out in its own request, and wait for that one.
+    //   3. Its profile_seq must be S+1. A missing profile_seq fails.
+    // Requests carrying other values, and retries of one already seen, are ignored. If an identify
+    // gives the player a new profile in between, the count restarts at 1; that re-anchors once.
+    IEnumerator ProfileSeqIncrements(Action<Test.TestState> state) {
+        Dictionary<double, long?> sent = new Dictionary<double, long?>();
+        Action<Dictionary<string, object>> onLogEvent = (Dictionary<string, object> json) => {
+            Dictionary<string, object> payload = RequestPayload(new TeakLogEvent(json), "/me/profile");
+            Dictionary<string, object> numbers = payload == null ? null : payload.GetValueOrDefault("number_attributes") as Dictionary<string, object>;
+            object raw = numbers == null ? null : numbers.GetValueOrDefault(ProfileSeqAttribute);
+            if (raw == null) {
+                return;
+            }
+            double sentValue = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
+            object seqRaw = payload.GetValueOrDefault("profile_seq");
+            Debug.Log("[TestDriver] /me/profile " + ProfileSeqAttribute + "=" + DescribeNumber(raw) + " profile_seq=" + DescribeNumber(seqRaw));
+            if (!sent.ContainsKey(sentValue)) {
+                sent[sentValue] = seqRaw == null ? (long?) null : Convert.ToInt64(seqRaw, CultureInfo.InvariantCulture);
+            }
+        };
+        Teak.Instance.OnLogEvent += onLogEvent;
+        string failure = null;
+        long? first = null, seq = null;
+        double value = UnityEngine.Random.Range(100000, 1000000);
+        bool reanchored = false;
+
         Teak.Instance.SetNumericAttribute(ProfileSeqAttribute, value);
+        yield return this.WaitForProfileSend(sent, value);
+        failure = this.ProfileSendFailure(sent, value, out first);
+        while (failure == null) {
+            value += 1;
+            Teak.Instance.SetNumericAttribute(ProfileSeqAttribute, value);
+            yield return this.WaitForProfileSend(sent, value);
+            failure = this.ProfileSendFailure(sent, value, out seq);
+            if (failure != null) {
+                break;
+            }
+            Debug.Log("[TestDriver] profile_seq " + seq + ", expected " + (first + 1));
+            if (seq == 1 && first != 0 && !reanchored) {
+                Debug.Log("[TestDriver] profile_seq restarted at 1, re-anchoring on this send");
+                reanchored = true;
+                first = seq;
+                continue;
+            }
+            if (seq != first + 1) {
+                failure = "profile_seq " + seq + ", expected " + (first + 1);
+            }
+            break;
+        }
+
+        Teak.Instance.OnLogEvent -= onLogEvent;
+        if (failure != null) {
+            UnityEngine.Debug.LogError("[TestDriver] " + failure);
+        }
+        // Reported through state rather than FailCurrentTest: if the watchdog has already moved on,
+        // this must not fail whichever test is running now.
+        state(failure == null ? Test.TestState.Passed : Test.TestState.Failed);
     }
 
-    // Decides only on the sends carrying this test's values. Earlier tests' profile sends and retries
-    // stay Pending.
-    void ProfileSeqLogPredicate(TeakLogEvent logEvent, Action<Test.TestState> state) {
-        Dictionary<string, object> payload = RequestPayload(logEvent, "/me/profile");
-        Dictionary<string, object> numbers = payload == null ? null : payload.GetValueOrDefault("number_attributes") as Dictionary<string, object>;
-        object raw = numbers == null ? null : numbers.GetValueOrDefault(ProfileSeqAttribute);
-        if (raw == null) {
-            state(Test.TestState.Pending);
-            return;
+    string ProfileSendFailure(Dictionary<double, long?> sent, double value, out long? seq) {
+        if (!sent.TryGetValue(value, out seq)) {
+            return "no /me/profile request carried " + ProfileSeqAttribute + "=" + value + " within " + ProfileSendTimeoutSeconds + "s";
         }
+        return seq == null ? "/me/profile carried no profile_seq" : null;
+    }
 
-        double value = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
-        bool isFirst = value == (double) this.testContext["profileSeqFirstValue"];
-        bool isSecond = this.testContext.ContainsKey("profileSeqSecondValue") &&
-                        value == (double) this.testContext["profileSeqSecondValue"];
-        if (!isFirst && !isSecond) {
-            state(Test.TestState.Pending);
-            return;
+    IEnumerator WaitForProfileSend(Dictionary<double, long?> sent, double value) {
+        float deadline = UnityEngine.Time.realtimeSinceStartup + ProfileSendTimeoutSeconds;
+        while (!sent.ContainsKey(value) && UnityEngine.Time.realtimeSinceStartup < deadline) {
+            yield return null;
         }
-
-        object seqRaw = payload.GetValueOrDefault("profile_seq");
-        Debug.Log("[TestDriver] /me/profile " + ProfileSeqAttribute + "=" + DescribeNumber(raw) + " profile_seq=" + DescribeNumber(seqRaw));
-        if (seqRaw == null) {
-            UnityEngine.Debug.LogError("[TestDriver] /me/profile carried no profile_seq");
-            state(Test.TestState.Failed);
-            return;
-        }
-        long seq = Convert.ToInt64(seqRaw, CultureInfo.InvariantCulture);
-
-        if (isFirst) {
-            // A retry of the first send logs again with the same payload; only the first one counts.
-            if (!this.testContext.ContainsKey("profileSeqFirst")) {
-                this.testContext["profileSeqFirst"] = seq;
-                this.SetProfileSeqValue("profileSeqSecondValue", value + 1);
-            }
-            state(Test.TestState.Pending);
-            return;
-        }
-
-        long expected = (long) this.testContext["profileSeqFirst"] + 1;
-        Debug.Log("[TestDriver] profile_seq " + seq + ", expected " + expected);
-        if (seq == 1 && expected != 1 && !this.testContext.ContainsKey("profileSeqReanchored")) {
-            // An identify reply in between gives the player a new profile, whose count starts over.
-            // Start again from this send; a count stuck at 1 still fails on the next pair.
-            Debug.Log("[TestDriver] profile_seq restarted at 1, re-anchoring on this send");
-            this.testContext["profileSeqReanchored"] = true;
-            this.testContext["profileSeqFirstValue"] = value;
-            this.testContext["profileSeqFirst"] = seq;
-            this.SetProfileSeqValue("profileSeqSecondValue", value + 1);
-            state(Test.TestState.Pending);
-            return;
-        }
-        state(seq == expected ? Test.TestState.Passed : Test.TestState.Failed);
     }
 #endif // !UNITY_EDITOR
 
@@ -781,7 +798,7 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
         get { return new Dictionary<string, object> { { DecimalPersonalizationKey, 0.1 } }; }
     }
 
-    // On the dashboard, with a reward bundle of 0.1 coins and 1000 gems. Fractional quantities need
+    // On the dashboard, with a reward bundle of 0.1 coins and 1000 newcoins. Fractional quantities need
     // the game's decimal rewards feature.
     const string DecimalRewardSchedule = "test_decimal_reward";
 
