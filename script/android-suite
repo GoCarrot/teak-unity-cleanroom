@@ -1,0 +1,327 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Runs the cleanroom TestDriver suite on an Android device with no one touching it.
+#
+# Installs the APK fresh, launches it, and follows logcat for TestDriver's log lines. It answers
+# what the suite can't do itself: the notification permission prompt, tapping each notification
+# Teak displays, and coming back from Settings. If the app's process ends before the suite
+# completes, the running test is marked Crashed or App exited.
+#
+#   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.app.unity.dev [--serial SERIAL]
+#
+# Needs a development build, which writes Teak's log lines to logcat. Exit status: 0 all passed,
+# 1 a test failed, 2 the run didn't finish (install or uninstall failed, crash, exit, timeout,
+# logcat ended, adb hung, bad arguments).
+
+require 'fileutils'
+require 'json'
+require 'open3'
+require 'optparse'
+require 'rexml/document'
+require_relative 'lib/suite_log'
+
+ROOT = File.expand_path('..', __dir__)
+# The suite's first log line comes a few seconds after launch.
+LAUNCH_TIMEOUT = 120
+ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
+
+options = { timeout: 2400, installer: 'com.android.vending' }
+OptionParser.new do |o|
+  o.banner = 'Usage: script/android-suite --apk APK --package NAME [options]'
+  o.on('--apk PATH', 'Built APK to install') { |v| options[:apk] = File.expand_path(v) }
+  o.on('--package NAME', 'Its package name') { |v| options[:package] = v }
+  o.on('--serial SERIAL', 'adb device serial (default: the only one attached)') { |v| options[:serial] = v }
+  o.on('--installer NAME', "Installer ref (default #{options[:installer]})") { |v| options[:installer] = v }
+  o.on('--timeout SECONDS', Integer, "Whole-run cap (default #{options[:timeout]})") { |v| options[:timeout] = v }
+  o.on('--out DIR', 'Where logs and results go (default build/android-suite/<time>)') { |v| options[:out] = File.expand_path(v) }
+end.parse!
+
+def usage_error(message)
+  warn message
+  exit 2
+end
+
+usage_error 'missing --apk' unless options[:apk] && File.file?(options[:apk])
+usage_error 'missing --package' unless options[:package]
+
+ADB = ['adb', *(options[:serial] ? ['-s', options[:serial]] : [])].freeze
+PACKAGE = options[:package]
+
+ADB_TIMEOUT = 120
+
+class AdbHung < StandardError; end
+
+# adb can hang on a device that stops answering; a hung call ends the run instead of stalling it.
+def adb(*args)
+  out = +''
+  Open3.popen2e(*ADB, *args) do |stdin, output, wait|
+    stdin.close
+    reader = Thread.new { out << output.read.to_s }
+    reader.report_on_exception = false
+    unless wait.join(ADB_TIMEOUT)
+      Process.kill('KILL', wait.pid)
+      raise AdbHung, "adb #{args.join(' ')} didn't finish in #{ADB_TIMEOUT}s; is the device still answering?"
+    end
+    reader.join
+  end
+  out
+end
+
+def say(message)
+  puts "[android-suite] #{message}"
+  $stdout.flush
+end
+
+# The window that has focus, e.g. "com.android.settings/com.android.settings.SubSettings".
+def focused_window
+  adb('shell', 'dumpsys', 'window')[/mCurrentFocus=Window\{\S+ \S+ ([^ }]+)\}/, 1].to_s
+end
+
+# uiautomator only dumps once the UI is idle, so a frame flip can make a dump fail. Removing the old
+# dump first means a failed one can't be read as a stale success.
+def ui_dump
+  5.times do
+    adb('shell', 'rm', '-f', '/sdcard/android-suite.xml')
+    adb('shell', 'uiautomator', 'dump', '/sdcard/android-suite.xml')
+    xml = adb('exec-out', 'cat', '/sdcard/android-suite.xml')
+    return REXML::Document.new(xml) if xml.start_with?('<?xml')
+
+    sleep 1
+  end
+  nil
+end
+
+def center(node)
+  x1, y1, x2, y2 = node.attributes['bounds'].scan(/\d+/).map(&:to_i)
+  [(x1 + x2) / 2, (y1 + y2) / 2]
+end
+
+def tap_node(node)
+  adb('shell', 'input', 'tap', *center(node).map(&:to_s))
+end
+
+# Teak draws its notifications with the app's own layouts, so in the shade they're the rows holding
+# a view with one of the app's resource ids. The newest is on top.
+def tap_newest_notification
+  adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
+  adb('shell', 'wm', 'dismiss-keyguard')
+  adb('shell', 'cmd', 'statusbar', 'expand-notifications')
+  sleep 1
+  doc = ui_dump
+  row = doc && REXML::XPath.match(doc, '//node[contains(@resource-id, "expandableNotificationRow")]').find do |r|
+    REXML::XPath.first(r, ".//node[starts-with(@resource-id, \"#{PACKAGE}:id/\")]")
+  end
+  if row
+    tap_node(row)
+    true
+  else
+    adb('shell', 'cmd', 'statusbar', 'collapse')
+    false
+  end
+end
+
+def answer_permission_prompt
+  doc = ui_dump
+  allow = doc && REXML::XPath.first(doc, '//node[@text="Allow"]')
+  tap_node(allow) if allow
+  !allow.nil?
+end
+
+def bring_app_back
+  adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}")
+end
+
+# Android can restart the package's process right after it dies, for a background service with no
+# activity and no Unity, so "the package has a process" can't say the app is still there. What
+# matters is the process the suite logged from.
+def alive?(pid)
+  adb('shell', 'pidof', PACKAGE).split.include?(pid)
+end
+
+started_at = Time.now
+out_dir = options[:out] || File.join(ROOT, 'build', 'android-suite', started_at.strftime('%Y%m%d-%H%M%S'))
+FileUtils.mkdir_p(out_dir)
+say "#{options[:serial] || 'the attached device'}, #{PACKAGE}, out #{out_dir}"
+
+def write_results(out_dir, options, outcome, entries)
+  File.write(File.join(out_dir, 'results.json'), JSON.pretty_generate(
+    device: options[:serial], package: PACKAGE, outcome: outcome, tests: entries.map(&:to_h)
+  ))
+end
+
+# Before the suite starts there are no tests to mark: say why, record it, and stop.
+def stop_before_suite(out_dir, options, outcome, message)
+  puts message
+  write_results(out_dir, options, outcome, [])
+  say "logs: #{out_dir}"
+  exit 2
+end
+
+begin
+  # A Unity build restarts the adb server, and calls made before the device is back fail quietly.
+  adb('wait-for-device')
+  say 'installing app'
+  remote_apk = '/data/local/tmp/android-suite.apk'
+  adb('uninstall', PACKAGE)
+  # A build signed with another key can't install over the old one, so the uninstall has to have worked.
+  if adb('shell', 'pm', 'list', 'packages', PACKAGE).lines.any? { |l| l.strip == "package:#{PACKAGE}" }
+    stop_before_suite(out_dir, options, :uninstall_failed, "#{PACKAGE} is still installed after adb uninstall")
+  end
+  adb('push', options[:apk], remote_apk)
+  installing = Thread.new { adb('shell', 'pm', 'install', '-i', options[:installer], '-r', remote_apk) }
+  installing.report_on_exception = false
+  # Play Protect holds an install it doesn't know until someone answers whether to upload the app.
+  until installing.join(2)
+    next unless focused_window.include?('PlayProtectDialogsActivity')
+
+    dont_send = (doc = ui_dump) && REXML::XPath.first(doc, %q{//node[@text="Don't send"]})
+    next unless dont_send
+
+    tap_node(dont_send)
+    say "told Play Protect not to send the app"
+  end
+  install = installing.value
+  adb('shell', 'rm', remote_apk)
+  stop_before_suite(out_dir, options, :install_failed, "install failed: #{install}") unless install.include?('Success')
+
+  adb('logcat', '-c')
+rescue AdbHung => e
+  stop_before_suite(out_dir, options, :adb_hung, e.message)
+end
+logcat_in, logcat_out, logcat_wait = Open3.popen2(*ADB, 'logcat', '-v', 'time')
+logcat_in.close
+at_exit do
+  Process.kill('TERM', logcat_wait.pid)
+rescue Errno::ESRCH
+  nil
+end
+%w[INT TERM].each { |signal| trap(signal) { exit 130 } }
+
+# The host side runs on its own thread, so a slow tap never holds up reading the log.
+host_events = Queue.new
+host = Thread.new do
+  away_since = nil
+  loop do
+    event = host_events.pop(timeout: 2)
+    case event
+    in [:display, id]
+      say(tap_newest_notification ? "tapped notification #{id}" : "notification #{id} displayed, none to tap")
+    in nil
+      window = focused_window
+      if window.include?('GrantPermissionsActivity')
+        say 'answered the permission prompt' if answer_permission_prompt
+      elsif window.start_with?('com.android.settings')
+        # Tests that open Settings wait for the app to come back, as a player would.
+        away_since ||= Time.now
+        if Time.now - away_since > 3
+          say 'returning from Settings'
+          bring_app_back
+          away_since = nil
+        end
+      else
+        away_since = nil
+      end
+    end
+  end
+end
+
+suite = SuiteLog.new
+# The process the suite started in. A [Test Driver] line from another one means the app died and
+# came back, which would start the suite over.
+suite_pid = nil
+relaunched = false
+logcat_ended = false
+reader = Thread.new do
+  File.open(File.join(out_dir, 'logcat.txt'), 'w') do |log|
+    logcat_out.each_line do |raw|
+      line = raw.scrub.chomp
+      log.puts(line)
+      if line =~ /\(\s*(\d+)\): \[Test Driver\]/
+        suite_pid ||= Regexp.last_match(1)
+        relaunched ||= Regexp.last_match(1) != suite_pid
+      end
+      suite.feed(line) unless relaunched
+      if line.include?('"event_type":"notification.display"')
+        host_events << [:display, line[/"teakNotifId":"?(\d+)/, 1]]
+      end
+      puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|result|suite complete)/
+    end
+  end
+  logcat_ended = true
+end
+
+say 'launching app'
+begin
+  adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
+  adb('shell', 'wm', 'dismiss-keyguard')
+  adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}")
+rescue AdbHung => e
+  stop_before_suite(out_dir, options, :adb_hung, e.message)
+end
+launched_at = Time.now
+
+deadline = launched_at + options[:timeout]
+outcome = nil
+missing_checks = 0
+hung_message = nil
+until outcome
+  sleep 2
+  begin
+    missing_checks = suite.started? && suite_pid && !alive?(suite_pid) ? missing_checks + 1 : 0
+  rescue AdbHung => e
+    hung_message = e.message
+    outcome = :adb_hung
+    break
+  end
+  outcome = if suite.complete? then :complete
+            elsif relaunched then :exited
+            elsif logcat_ended then :logcat_ended
+            elsif !host.alive? then :host_failed
+            elsif suite_pid.nil? && Time.now - launched_at > LAUNCH_TIMEOUT then :launch_failed
+            elsif Time.now >= deadline then :timeout
+            elsif missing_checks >= 2 then :exited
+            end
+end
+sleep 2 if outcome == :exited # let the crash's own lines reach the log
+host.kill
+reader.kill
+logcat_out.close
+
+log_lines = File.readlines(File.join(out_dir, 'logcat.txt'), chomp: true)
+crash_at = suite_pid && log_lines.index { |l| l =~ /\(\s*#{suite_pid}\): (FATAL EXCEPTION|Fatal signal)/ }
+interrupted = case outcome
+              when :timeout then suite.interrupt('Timed out')
+              when :logcat_ended then suite.interrupt('No log')
+              when :host_failed then suite.interrupt('No host')
+              when :adb_hung then suite.interrupt('No adb')
+              when :exited then suite.interrupt(crash_at ? 'Crashed' : 'App exited')
+              end
+suite.print_results("#{options[:serial] || 'device'}, #{PACKAGE}")
+
+case outcome
+when :exited
+  if crash_at
+    puts "CRASHED in \"#{interrupted&.name}\":"
+    log_lines[crash_at, 15].each { |l| puts "  #{l}" }
+  else
+    puts "App exited during \"#{interrupted&.name}\" with no crash in logcat#{relaunched ? ', and came back as a new process' : ''}."
+  end
+when :launch_failed
+  puts "The app never logged a [Test Driver] line in #{LAUNCH_TIMEOUT}s; is the screen locked, or is this not a development build?"
+when :logcat_ended
+  puts "logcat ended during \"#{interrupted&.name}\"; is the device still attached?"
+when :adb_hung
+  puts "#{hung_message} (during \"#{interrupted&.name}\")"
+when :host_failed
+  puts "The host side stopped during \"#{interrupted&.name}\"; its error is above."
+when :timeout
+  puts "Run hit the #{options[:timeout]}s cap during \"#{interrupted&.name}\"."
+end
+say "logs: #{out_dir}"
+
+write_results(out_dir, options, outcome, suite.entries)
+
+exit 2 unless outcome == :complete
+exit 1 if suite.entries.any? { |e| e.status != 'Passed' }
+exit 0

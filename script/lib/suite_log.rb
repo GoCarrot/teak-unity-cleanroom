@@ -1,0 +1,66 @@
+# frozen_string_literal: true
+
+# TestDriver's log lines, shared by script/ios-suite and script/android-suite.
+
+# One test in run order. Names can repeat ("Delete Email" runs twice), so lines match by position.
+Entry = Struct.new(:name, :status, keyword_init: true)
+
+# Reads TestDriver's log lines into per-test results.
+class SuiteLog
+  attr_reader :entries, :current
+
+  def initialize
+    @entries = []
+    @current = nil
+    @complete = false
+  end
+
+  def complete?
+    @complete
+  end
+
+  # True once the first test has begun, which is after the whole test list was logged.
+  def started?
+    @entries.any? { |e| !e.status.nil? }
+  end
+
+  def feed(line)
+    case line
+    when /\[Test Driver\] tests: (\d+)/
+      @entries = []
+      @current = nil
+    when /\[Test Driver\] test (.+)$/
+      @entries << Entry.new(name: Regexp.last_match(1).strip, status: nil)
+    when /\[Test Driver\] begin (.+)$/
+      name = Regexp.last_match(1).strip
+      @current = @entries.find { |e| e.name == name && e.status.nil? }
+      @current.status = 'Running' if @current
+    when /\[Test Driver\] result (.+): (Passed|Failed)/
+      name = Regexp.last_match(1).strip
+      entry = @entries.find { |e| e.name == name && (e.status.nil? || e.status == 'Running') }
+      entry.status = Regexp.last_match(2) if entry
+      @current = nil if entry.equal?(@current)
+    when /\[Test Driver\] suite complete/
+      @complete = true
+    end
+  end
+
+  # Marks every test without a result Not run, then prints the table.
+  def print_results(heading)
+    @entries.each { |e| e.status = 'Not run' if e.status.nil? || e.status == 'Running' }
+    puts
+    puts "Results (#{heading})"
+    puts '-' * 72
+    @entries.each_with_index { |e, i| puts format('%3d  %-10s %s', i + 1, e.status, e.name) }
+    puts '-' * 72
+    puts @entries.group_by(&:status).transform_values(&:size).map { |k, v| "#{k}: #{v}" }.join(', ')
+    puts
+  end
+
+  # Marks the test that was running (or, if none, the next one) and leaves the rest Not run.
+  def interrupt(status)
+    target = @current || @entries.find { |e| e.status.nil? }
+    target.status = status if target
+    target
+  end
+end

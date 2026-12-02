@@ -938,6 +938,13 @@ namespace :test do
        verbose: false
   end
 
+  desc 'Run the suite unattended on the attached Android device (ANDROID_SERIAL=<serial> picks one)'
+  task :android do
+    serial = ENV['ANDROID_SERIAL'] ? ['--serial', ENV['ANDROID_SERIAL']] : []
+    sh File.join(PROJECT_PATH, 'script', 'android-suite'), '--apk', File.join(PROJECT_PATH, 'teak-unity-cleanroom.apk'),
+       '--package', PACKAGE_NAME, *serial, verbose: false
+  end
+
   task :webgl do
     sh 'open http://localhost:8000/?teak_deep_link=%2Ftest%2F2.2.0&foo=bar&teak_rewardlink_id=104128&teak_rewardlink_name=New%20Test%20Suite%20Deep%20Link&teak_channel_name=generic_link&teak_reward_id=1144007127933784064'
   end
