@@ -154,7 +154,10 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
 * Use a development build (the default `BUILD_TYPE`); the runner reads Teak's log lines from logcat, which a development build writes.
 * It only taps notifications this app posts.
 * Use a device without a lock screen PIN. The runner wakes the screen and dismisses the lock screen, but can't enter a PIN.
-* In "Re-displayed Animated Notification Opens Game" it turns the screen off once the notification displays, waits up to 60s for Teak to re-post it (`notification.animation.redisplay`), then wakes the device and taps it. The test needs the `test_animated` schedule on the dashboard, Android 12 or newer.
+* In "Re-displayed Animated Notification Opens Game" the runner turns the screen off once the notification displays and waits up to 60s for Teak to re-post it (`notification.animation.redisplay`). Then it wakes the device and taps the notification. If nothing is re-posted in 60s, it taps anyway and the test fails. Re-posting under this step hasn't been seen in a run yet.
+  * The test needs a Teak SDK with the animated re-display change. 4.3.17, which `package:download` gets today, doesn't have it, so use `package:copy` from a 4.3-stable checkout.
+  * It needs the `test_animated` push on Teak SDK - Dev to arrive animated. Right now it arrives as a static image, so the test fails.
+  * Below Android 12 (API 31), the test's own cutoff, it skips itself and reports Passed without testing anything.
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
 If the app's process ends, or comes back as a new one, before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. An adb call that hangs for 120s also stops the run.
