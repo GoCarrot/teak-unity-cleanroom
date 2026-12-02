@@ -245,9 +245,13 @@ reader = Thread.new do
 end
 
 say 'launching app'
-adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
-adb('shell', 'wm', 'dismiss-keyguard')
-adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}")
+begin
+  adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
+  adb('shell', 'wm', 'dismiss-keyguard')
+  adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}")
+rescue AdbHung => e
+  stop_before_suite(out_dir, options, :adb_hung, e.message)
+end
 launched_at = Time.now
 
 deadline = launched_at + options[:timeout]
