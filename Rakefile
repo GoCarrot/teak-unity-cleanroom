@@ -589,7 +589,7 @@ namespace :package do
   namespace :build do
     task :ios, [:skip_unity?] => %i[clean] do |_, args|
       cd "#{PROJECT_PATH}/../teak-ios/", verbose: false do
-        sh "BUILD_TYPE=Debug ./compile"
+        sh "./compile_xc_framework -d"
       end
 
       Rake::Task['package:build:unity'].invoke unless args[:skip_unity?]
@@ -597,7 +597,7 @@ namespace :package do
 
     task :android, [:skip_unity?] => %i[clean] do |_, args|
       cd "#{PROJECT_PATH}/../teak-android/", verbose: false do
-        sh "./compile"
+        sh "./gradlew assembleDebug"
       end
 
       Rake::Task['package:build:unity'].invoke unless args[:skip_unity?]
