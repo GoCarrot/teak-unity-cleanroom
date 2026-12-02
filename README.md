@@ -89,7 +89,7 @@ Performs the build.
 For Android the following environment variables are available:
 
 * `USE_IL2CPP_ON_ANDROID` with 'true' or 'false' defaults to 'true' (IL2CPP + arm64-v8a; set 'false' for a Mono/armeabi-v7a build)
-* `TARGET_API` to set the targetSdkLevel for Android, defaults to 33
+* `TARGET_API` to set the targetSdkLevel for Android, defaults to 36
 
 For iOS, `IOS_LIFECYCLE` picks the app lifecycle:
 
@@ -154,6 +154,7 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
 * Use a development build (the default `BUILD_TYPE`); the runner reads Teak's log lines from logcat, which a development build writes.
 * It only taps notifications this app posts.
 * Use a device without a lock screen PIN. The runner wakes the screen and dismisses the lock screen, but can't enter a PIN.
+* In "Re-displayed Animated Notification Opens Game" it turns the screen off once the notification displays, waits up to 60s for Teak to re-post it (`notification.animation.redisplay`), then wakes the device and taps it. The test needs the `test_animated` schedule on the dashboard, Android 12 or newer.
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
 If the app's process ends, or comes back as a new one, before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. An adb call that hangs for 120s also stops the run.

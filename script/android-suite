@@ -24,6 +24,11 @@ require_relative 'lib/suite_log'
 ROOT = File.expand_path('..', __dir__)
 # The suite's first log line comes a few seconds after launch.
 LAUNCH_TIMEOUT = 120
+# During these tests a displayed notification isn't tapped at once: the screen goes off, and the tap
+# waits for Teak to re-post the animated notification (Android 12+), up to REDISPLAY_TIMEOUT.
+# Without a re-display it's tapped anyway, and the test fails on that.
+REDISPLAY_TESTS = ['Re-displayed Animated Notification Opens Game'].freeze
+REDISPLAY_TIMEOUT = 60
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
 
 options = { timeout: 2400, installer: 'com.android.vending' }
@@ -207,6 +212,19 @@ host = Thread.new do
     case event
     in [:display, id]
       say(tap_newest_notification ? "tapped notification #{id}" : "notification #{id} displayed, none to tap")
+    in [:redisplay, id]
+      # SLEEP and WAKEUP are one-way; POWER toggles, and the screen may already be off.
+      adb('shell', 'input', 'keyevent', 'KEYCODE_SLEEP')
+      say "notification #{id} displayed, screen off until Teak re-displays it"
+      deadline = Time.now + REDISPLAY_TIMEOUT
+      seen = false
+      until seen || Time.now >= deadline
+        seen = host_events.pop(timeout: [deadline - Time.now, 0].max) == [:redisplayed, id]
+      end
+      say(seen ? "re-displayed #{id}" : "no re-display of #{id} in #{REDISPLAY_TIMEOUT}s, tapping anyway")
+      say(tap_newest_notification ? "tapped notification #{id}" : "no notification #{id} to tap")
+    in [:redisplayed, _]
+      nil
     in nil
       window = focused_window
       if window.include?('GrantPermissionsActivity')
@@ -243,7 +261,10 @@ reader = Thread.new do
       end
       suite.feed(line) unless relaunched
       if line.include?('"event_type":"notification.display"')
-        host_events << [:display, line[/"teakNotifId":"?(\d+)/, 1]]
+        id = line[/"teakNotifId":"?(\d+)/, 1]
+        host_events << [REDISPLAY_TESTS.include?(suite.current&.name) ? :redisplay : :display, id]
+      elsif line.include?('"event_type":"notification.animation.redisplay"')
+        host_events << [:redisplayed, line[/"teakNotifId":"?(\d+)/, 1]]
       end
       puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|result|suite complete)/
     end
