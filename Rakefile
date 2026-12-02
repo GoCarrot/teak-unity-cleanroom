@@ -373,9 +373,11 @@ def with_kms_decrypt(file, &block)
   File.delete file
 end
 
-# Xcode 27 rejects pods that target below iOS 15.0, and some of the Firebase pods still declare 9-13.
-# Raises those in the Pods project; targets already at or above the floor are left alone.
-POD_MIN_IOS = '15.0'.freeze
+# Xcode 27 can't build anything targeting below iOS 15.0.
+XCODE27_MIN_IOS = '15.0'.freeze
+
+# Some of the Firebase pods still declare 9-13. Raises those in the Pods project; targets already at
+# or above the floor are left alone.
 POD_TARGETS_MARKER = '# teak-cleanroom: raise pod deployment targets'.freeze
 
 def raise_pod_deployment_targets(podfile)
@@ -391,13 +393,26 @@ def raise_pod_deployment_targets(podfile)
       installer.pods_project.targets.each do |target|
         target.build_configurations.each do |config|
           current = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
-          next if current && Gem::Version.new(current) >= Gem::Version.new('#{POD_MIN_IOS}')
+          next if current && Gem::Version.new(current) >= Gem::Version.new('#{XCODE27_MIN_IOS}')
 
-          config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '#{POD_MIN_IOS}'
+          config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '#{XCODE27_MIN_IOS}'
         end
       end
     end
   RUBY
+end
+
+# teak-ios targets below the Xcode 27 floor and compile_xc_framework takes no build settings, so on
+# Xcode 27 and later raise it through xcodebuild's environment, unless the caller set their own.
+def compile_teak_ios
+  command = './compile_xc_framework -d'
+  return sh(command) if ENV['XCODE_XCCONFIG_FILE'] || `xcodebuild -version`[/^Xcode (\d+)/, 1].to_i < 27
+
+  Dir.mktmpdir do |dir|
+    xcconfig = File.join(dir, 'min-ios.xcconfig')
+    File.write(xcconfig, "IPHONEOS_DEPLOYMENT_TARGET = #{XCODE27_MIN_IOS}\n")
+    sh({ 'XCODE_XCCONFIG_FILE' => xcconfig }, command)
+  end
 end
 
 def print_build_msg(platform, args = nil)
@@ -589,7 +604,7 @@ namespace :package do
   namespace :build do
     task :ios, [:skip_unity?] => %i[clean] do |_, args|
       cd "#{PROJECT_PATH}/../teak-ios/", verbose: false do
-        sh "./compile_xc_framework -d"
+        compile_teak_ios
       end
 
       Rake::Task['package:build:unity'].invoke unless args[:skip_unity?]
