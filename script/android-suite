@@ -25,10 +25,12 @@ ROOT = File.expand_path('..', __dir__)
 # The suite's first log line comes a few seconds after launch.
 LAUNCH_TIMEOUT = 120
 # During these tests a displayed notification isn't tapped at once: the screen goes off, and the tap
-# waits for Teak to re-post the animated notification (Android 12+), up to REDISPLAY_TIMEOUT.
-# Without a re-display it's tapped anyway, and the test fails on that.
+# waits for Teak to re-post the animated notification, up to REDISPLAY_TIMEOUT. Without a re-display
+# it's tapped anyway, and the test fails on that. If the tap doesn't bring the app up within
+# REDISPLAY_OPEN_WAIT, the runner brings it back so the test's own watchdog can fail it.
 REDISPLAY_TESTS = ['Re-displayed Animated Notification Opens Game'].freeze
 REDISPLAY_TIMEOUT = 60
+REDISPLAY_OPEN_WAIT = 10
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
 
 options = { timeout: 2400, installer: 'com.android.vending' }
@@ -223,6 +225,11 @@ host = Thread.new do
       end
       say(seen ? "re-displayed #{id}" : "no re-display of #{id} in #{REDISPLAY_TIMEOUT}s, tapping anyway")
       say(tap_newest_notification ? "tapped notification #{id}" : "no notification #{id} to tap")
+      sleep REDISPLAY_OPEN_WAIT
+      unless focused_window.include?(PACKAGE)
+        say "the app isn't in front #{REDISPLAY_OPEN_WAIT}s after the tap, bringing it back"
+        bring_app_back
+      end
     in [:redisplayed, _]
       nil
     in nil

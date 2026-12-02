@@ -789,15 +789,15 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
     // script/android-suite knows this test by name.
     const string RedisplayTestName = "Re-displayed Animated Notification Opens Game";
 
-    // Android 12+ re-posts an animated notification after the screen turns off, and a tap on the
-    // re-posted one has to open the game. test_animated is on the dashboard, an Android creative with
+    // Teak re-posts an animated notification after the screen turns off, and a tap on the re-posted
+    // one has to open the game. Below API 31 this test skips itself. test_animated is on the dashboard, an Android creative with
     // video media, which Teak shows animated. During this test the runner turns the screen off when
     // the notification displays, waits for Teak to re-post it, then wakes the device and taps it.
     Test RedisplayedAnimatedNotificationTest() {
         if (this.AndroidAPILevel < 31) {
             return TestBuilder.Build(RedisplayTestName, this)
                 .WhenStarted((Action<Test.TestState> state) => {
-                    Debug.Log("[Test Driver] skipped " + RedisplayTestName + ": Android API " + this.AndroidAPILevel + ", re-display needs 31+");
+                    Debug.Log("[Test Driver] skipped " + RedisplayTestName + ": Android API " + this.AndroidAPILevel + ", this test runs on 31+");
                     state(Test.TestState.Passed);
                 });
         }
@@ -806,7 +806,7 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
             .ScheduleBackgroundNotification("test_animated")
             .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
                 // The first notification displayed in this test is the one scheduled.
-                if ("notification.display".Equals(logEvent.EventType) && !this.testContext.ContainsKey("redisplayTeakNotifId")) {
+                if ("notification.display".Equals(logEvent.EventType) && !this.testContext.ContainsKey("redisplayTeakNotifId") && TeakNotifId(logEvent.EventData) != null) {
                     this.testContext["redisplayTeakNotifId"] = TeakNotifId(logEvent.EventData);
                     state(Test.TestState.Pending);
                     return;
