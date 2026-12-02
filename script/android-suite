@@ -10,8 +10,9 @@
 #
 #   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.app.unity.dev [--serial SERIAL]
 #
-# Teak's log lines only reach logcat in a development build. Exit status: 0 all passed, 1 a test
-# failed, 2 the run didn't finish (crash, exit, timeout, logcat ended, adb hung, bad arguments).
+# Needs a development build, which writes Teak's log lines to logcat. Exit status: 0 all passed,
+# 1 a test failed, 2 the run didn't finish (install or uninstall failed, crash, exit, timeout,
+# logcat ended, adb hung, bad arguments).
 
 require 'fileutils'
 require 'json'
