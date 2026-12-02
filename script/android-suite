@@ -158,9 +158,15 @@ def stop_before_suite(out_dir, options, outcome, message)
 end
 
 begin
+  # A Unity build restarts the adb server, and calls made before the device is back fail quietly.
+  adb('wait-for-device')
   say 'installing app'
   remote_apk = '/data/local/tmp/android-suite.apk'
   adb('uninstall', PACKAGE)
+  # A build signed with another key can't install over the old one, so the uninstall has to have worked.
+  if adb('shell', 'pm', 'list', 'packages', PACKAGE).lines.any? { |l| l.strip == "package:#{PACKAGE}" }
+    stop_before_suite(out_dir, options, :uninstall_failed, "#{PACKAGE} is still installed after adb uninstall")
+  end
   adb('push', options[:apk], remote_apk)
   installing = Thread.new { adb('shell', 'pm', 'install', '-i', options[:installer], '-r', remote_apk) }
   installing.report_on_exception = false
