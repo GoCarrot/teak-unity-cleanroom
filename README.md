@@ -48,7 +48,14 @@ Resets the cleanroom and builds the Teak SDK locally. Without further arguments 
 * `package:build:android` builds the native Android SDK, copies the existing iOS SDK, builds the Unity SDK
 * `package:build:unity` copies the native Android and iOS SDKs, builds the Unity SDK
 
-This assumes that the iOS, Android and Unity repositories are located in `../teak-ios`, `../teak-android`, and `../teak-unity` respectively.
+This assumes that the iOS, Android and Unity repositories are located in `../teak-ios`, `../teak-android`, and `../teak-unity` respectively. Set them up first:
+
+* teak-ios needs Xcode and a `bundle install` in its checkout. On Xcode 27 or later the build raises the iOS deployment target to 15.0 through `XCODE_XCCONFIG_FILE`; if you've set that variable yourself, your file is used instead.
+* teak-android needs a JDK, and the Android SDK from `ANDROID_HOME` or its `local.properties`.
+
+The native SDKs are Debug builds. `package:build:ios` and `package:build:android` reuse the other platform's last Debug build, so run `package:build` once before using either.
+
+The iOS build also copies its output into `../teak-ios-framework`, overwriting what's in that checkout.
 
 ### upm ###
 
