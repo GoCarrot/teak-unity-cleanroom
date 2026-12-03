@@ -222,7 +222,7 @@ host = Thread.new do
     case event
     in [:display, id]
       say(tap_newest_notification ? "tapped notification #{id}" : "notification #{id} displayed, none to tap")
-    in [:redisplay, id]
+    in [:redisplay, id, test]
       # SLEEP and WAKEUP are one-way; POWER toggles, and the screen may already be off.
       adb('shell', 'input', 'keyevent', 'KEYCODE_SLEEP')
       say "notification #{id} displayed, screen off until Teak re-displays it"
@@ -233,14 +233,13 @@ host = Thread.new do
       end
       say(seen ? "re-displayed #{id}" : "no re-display of #{id} in #{REDISPLAY_TIMEOUT}s, tapping anyway")
       say(tap_newest_notification ? "tapped notification #{id}" : "no notification #{id} to tap")
-      # Stop at the first sight of the app: the next test may background it on purpose.
-      in_front = false
+      # Once the test has its result, the app is the next test's to move, so leave it be.
       REDISPLAY_OPEN_WAIT.times do
-        break if (in_front = focused_window.include?(PACKAGE))
+        break unless test.status == 'Running'
 
         sleep 1
       end
-      unless in_front
+      if test.status == 'Running' && !focused_window.include?(PACKAGE)
         say "the app isn't in front #{REDISPLAY_OPEN_WAIT}s after the tap, bringing it back"
         bring_app_back
       end
@@ -283,7 +282,8 @@ reader = Thread.new do
       suite.feed(line) unless relaunched
       if line.include?('"event_type":"notification.display"')
         id = line[/"teakNotifId":"?(\d+)/, 1]
-        host_events << [REDISPLAY_TESTS.include?(suite.current&.name) ? :redisplay : :display, id]
+        test = suite.current
+        host_events << (REDISPLAY_TESTS.include?(test&.name) ? [:redisplay, id, test] : [:display, id])
       elsif line.include?('"event_type":"notification.animation.redisplay"')
         host_events << [:redisplayed, line[/"teakNotifId":"?(\d+)/, 1]]
       end
