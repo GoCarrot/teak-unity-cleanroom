@@ -26,8 +26,9 @@ ROOT = File.expand_path('..', __dir__)
 LAUNCH_TIMEOUT = 120
 # During these tests a displayed notification isn't tapped at once: the screen goes off, and the tap
 # waits for Teak to re-post the animated notification, up to REDISPLAY_TIMEOUT. Without a re-display
-# it's tapped anyway, and the test fails on that. If the tap doesn't bring the app up within
-# REDISPLAY_OPEN_WAIT, the runner brings it back so the test's own watchdog can fail it.
+# it's tapped anyway, and the test fails on that. One that Android stripped as too large isn't waited
+# on or tapped. If nothing brings the app up within REDISPLAY_OPEN_WAIT after that, the runner brings
+# it back so the test's own watchdog can fail it.
 REDISPLAY_TESTS = ['Re-displayed Animated Notification Opens Game'].freeze
 REDISPLAY_TIMEOUT = 60
 REDISPLAY_OPEN_WAIT = 10
@@ -133,6 +134,7 @@ def systemui_row_center(platform_id = nil)
     x1, y1, x2, y2 = bounds.captures.map(&:to_i)
     return [(x1 + x2) / 2, (top.to_f + (y2 - y1) / 2.0).round]
   end
+  say "no row matching #{wanted} read from SystemUI's dump"
   nil
 end
 
@@ -261,19 +263,26 @@ host = Thread.new do
       adb('shell', 'input', 'keyevent', 'KEYCODE_SLEEP')
       say "notification #{id} displayed, screen off until Teak re-displays it"
       deadline = Time.now + REDISPLAY_TIMEOUT
-      posted = [platform_id]
-      until posted.size > 1 || Time.now >= deadline
-        case host_events.pop(timeout: [deadline - Time.now, 0].max)
-        in [:redisplayed, ^id, new_platform_id] then posted << new_platform_id
-        else nil
+      posted = [platform_id].compact
+      redisplayed = false
+      shown_id = platform_id
+      # A notification Android stripped isn't worth waiting on.
+      until redisplayed || stripped.intersect?(posted) || Time.now >= deadline
+        case host_events.pop(timeout: (deadline - Time.now).clamp(0, 1))
+        in [:redisplayed, ^id, new_platform_id]
+          redisplayed = true
+          shown_id = new_platform_id
+          posted |= [new_platform_id].compact
+        else
+          nil
         end
       end
-      say(posted.size > 1 ? "re-displayed #{id}" : "no re-display of #{id} in #{REDISPLAY_TIMEOUT}s, tapping anyway")
       if stripped.intersect?(posted)
         say "Android removed the layouts of #{id} as too large, so it isn't animating; not tapping it"
         wake
       else
-        say(tap_newest_notification(posted.last) ? "tapped notification #{id}" : "no notification #{id} to tap")
+        say(redisplayed ? "re-displayed #{id}" : "no re-display of #{id} in #{REDISPLAY_TIMEOUT}s, tapping anyway")
+        say(tap_newest_notification(shown_id) ? "tapped notification #{id}" : "no notification #{id} to tap")
       end
       # Once the test has its result, the app is the next test's to move, so leave it be.
       REDISPLAY_OPEN_WAIT.times do
