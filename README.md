@@ -162,6 +162,8 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
 * It only taps notifications this app posts.
 * Use a device without a lock screen PIN. The runner wakes the screen and dismisses the lock screen, but can't enter a PIN.
 * In "Re-displayed Animated Notification Opens Game" the runner turns the screen off once the notification displays and waits up to 60s for Teak to re-post it (`notification.animation.redisplay`). Then it wakes the device and taps the notification. If nothing is re-posted in 60s, it taps anyway and the test fails.
+  * An animating notification keeps `uiautomator` from ever dumping the shade, so the runner finds that row in SystemUI's own dump (`dumpsys activity service com.android.systemui/.SystemUIService NotificationStackScrollLayout`). That format has only been seen on Android 17 (Pixel 6a).
+  * If logcat says Android removed the notification's views as too large, the runner doesn't tap it and the test fails.
   * The test needs a Teak SDK with the animated re-display change. 4.3.17 doesn't have it, and teak-unity 4.3-stable still pins Android 4.3.17. [The steps one green run used to build one](https://linear.app/teakio/issue/C-2586#comment-cf9f7505) are on C-2586.
   * It needs the `test_animated` push on Teak SDK - Dev to arrive animated, which takes that app's `android_11_suppress_animated_notifications` feature turned off. With it on, the push isn't animated and there's nothing to re-display.
   * Below Android 12 (API 31), the test's own cutoff, it skips itself and reports Passed without testing anything.
