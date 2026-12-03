@@ -24,6 +24,13 @@ require_relative 'lib/suite_log'
 ROOT = File.expand_path('..', __dir__)
 # The suite's first log line comes a few seconds after launch.
 LAUNCH_TIMEOUT = 120
+# During these tests a displayed notification isn't tapped at once: the screen goes off, and the tap
+# waits for Teak to re-post the animated notification, up to REDISPLAY_TIMEOUT. Without a re-display
+# it's tapped anyway, and the test fails on that. If the tap doesn't bring the app up within
+# REDISPLAY_OPEN_WAIT, the runner brings it back so the test's own watchdog can fail it.
+REDISPLAY_TESTS = ['Re-displayed Animated Notification Opens Game'].freeze
+REDISPLAY_TIMEOUT = 60
+REDISPLAY_OPEN_WAIT = 10
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
 
 options = { timeout: 2400, installer: 'com.android.vending' }
@@ -35,6 +42,7 @@ OptionParser.new do |o|
   o.on('--installer NAME', "Installer ref (default #{options[:installer]})") { |v| options[:installer] = v }
   o.on('--timeout SECONDS', Integer, "Whole-run cap (default #{options[:timeout]})") { |v| options[:timeout] = v }
   o.on('--out DIR', 'Where logs and results go (default build/android-suite/<time>)') { |v| options[:out] = File.expand_path(v) }
+  o.on('--app-name NAME', "App name the notification shade shows (default: ProjectSettings' productName)") { |v| options[:app_name] = v }
 end.parse!
 
 def usage_error(message)
@@ -47,6 +55,8 @@ usage_error 'missing --package' unless options[:package]
 
 ADB = ['adb', *(options[:serial] ? ['-s', options[:serial]] : [])].freeze
 PACKAGE = options[:package]
+APP_NAME = options[:app_name] ||
+           File.read(File.join(ROOT, 'ProjectSettings', 'ProjectSettings.asset'))[/^\s*productName: (.+)$/, 1].to_s.strip
 
 ADB_TIMEOUT = 120
 
@@ -102,16 +112,22 @@ def tap_node(node)
 end
 
 # Teak draws its notifications with the app's own layouts, so in the shade they're the rows holding
-# a view with one of the app's resource ids. The newest is on top.
+# a view with one of the app's resource ids. Android drops a notification's layout when it's too
+# large, as an animated one can be, so failing those, a row headed with the app's name. The newest is
+# on top.
 def tap_newest_notification
   adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
   adb('shell', 'wm', 'dismiss-keyguard')
-  adb('shell', 'cmd', 'statusbar', 'expand-notifications')
-  sleep 1
-  doc = ui_dump
-  row = doc && REXML::XPath.match(doc, '//node[contains(@resource-id, "expandableNotificationRow")]').find do |r|
-    REXML::XPath.first(r, ".//node[starts-with(@resource-id, \"#{PACKAGE}:id/\")]")
+  # Just after the screen wakes, expanding the shade can do nothing, so retry until it has focus.
+  5.times do
+    adb('shell', 'cmd', 'statusbar', 'expand-notifications')
+    sleep 1
+    break if focused_window.include?('NotificationShade')
   end
+  doc = ui_dump
+  rows = doc ? REXML::XPath.match(doc, '//node[contains(@resource-id, "expandableNotificationRow")]') : []
+  row = rows.find { |r| REXML::XPath.first(r, ".//node[starts-with(@resource-id, \"#{PACKAGE}:id/\")]") } ||
+        rows.find { |r| REXML::XPath.first(r, './/node[@resource-id="android:id/app_name_text"]')&.attributes&.[]('text') == APP_NAME }
   if row
     tap_node(row)
     true
@@ -207,6 +223,29 @@ host = Thread.new do
     case event
     in [:display, id]
       say(tap_newest_notification ? "tapped notification #{id}" : "notification #{id} displayed, none to tap")
+    in [:redisplay, id, test]
+      # SLEEP and WAKEUP are one-way; POWER toggles, and the screen may already be off.
+      adb('shell', 'input', 'keyevent', 'KEYCODE_SLEEP')
+      say "notification #{id} displayed, screen off until Teak re-displays it"
+      deadline = Time.now + REDISPLAY_TIMEOUT
+      seen = false
+      until seen || Time.now >= deadline
+        seen = host_events.pop(timeout: [deadline - Time.now, 0].max) == [:redisplayed, id]
+      end
+      say(seen ? "re-displayed #{id}" : "no re-display of #{id} in #{REDISPLAY_TIMEOUT}s, tapping anyway")
+      say(tap_newest_notification ? "tapped notification #{id}" : "no notification #{id} to tap")
+      # Once the test has its result, the app is the next test's to move, so leave it be.
+      REDISPLAY_OPEN_WAIT.times do
+        break unless test.status == 'Running'
+
+        sleep 1
+      end
+      if test.status == 'Running' && !focused_window.include?(PACKAGE)
+        say "the app isn't in front #{REDISPLAY_OPEN_WAIT}s after the tap, bringing it back"
+        bring_app_back
+      end
+    in [:redisplayed, _]
+      nil
     in nil
       window = focused_window
       if window.include?('GrantPermissionsActivity')
@@ -243,7 +282,11 @@ reader = Thread.new do
       end
       suite.feed(line) unless relaunched
       if line.include?('"event_type":"notification.display"')
-        host_events << [:display, line[/"teakNotifId":"?(\d+)/, 1]]
+        id = line[/"teakNotifId":"?(\d+)/, 1]
+        test = suite.current
+        host_events << (REDISPLAY_TESTS.include?(test&.name) ? [:redisplay, id, test] : [:display, id])
+      elsif line.include?('"event_type":"notification.animation.redisplay"')
+        host_events << [:redisplayed, line[/"teakNotifId":"?(\d+)/, 1]]
       end
       puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|result|suite complete)/
     end

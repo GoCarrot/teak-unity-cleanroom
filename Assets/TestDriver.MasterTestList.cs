@@ -493,6 +493,10 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
 #endif
                     }),
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+                this.RedisplayedAnimatedNotificationTest(),
+#endif
+
 #if TEAK_4_3_OR_NEWER && !UNITY_WEBGL
                     TestBuilder.Build("Session Stop on Backgrounding", this)
                         .WhenStarted((Action<Test.TestState> state) => {
@@ -780,6 +784,58 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
         }
     }
 #endif // !UNITY_EDITOR
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+    // script/android-suite knows this test by name.
+    const string RedisplayTestName = "Re-displayed Animated Notification Opens Game";
+
+    // Teak re-posts an animated notification after the screen turns off, and a tap on the re-posted
+    // one has to open the game. Below API 31 this test skips itself. test_animated is on the
+    // dashboard, an Android creative with video media, which Teak shows animated. During this test
+    // the runner turns the screen off when the notification displays, waits for Teak to re-post it,
+    // then wakes the device and taps it.
+    Test RedisplayedAnimatedNotificationTest() {
+        if (this.AndroidAPILevel < 31) {
+            return TestBuilder.Build(RedisplayTestName, this)
+                .WhenStarted((Action<Test.TestState> state) => {
+                    Debug.Log("[Test Driver] skipped " + RedisplayTestName + ": Android API " + this.AndroidAPILevel + ", this test runs on 31+");
+                    state(Test.TestState.Passed);
+                });
+        }
+
+        return TestBuilder.Build(RedisplayTestName, this)
+            .ScheduleBackgroundNotification("test_animated")
+            .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
+                // The first notification displayed in this test is the one scheduled.
+                if ("notification.display".Equals(logEvent.EventType) && !this.testContext.ContainsKey("redisplayTeakNotifId") && TeakNotifId(logEvent.EventData) != null) {
+                    this.testContext["redisplayTeakNotifId"] = TeakNotifId(logEvent.EventData);
+                    state(Test.TestState.Pending);
+                    return;
+                }
+                string expected = this.testContext.GetValueOrDefault("redisplayTeakNotifId") as string;
+                if (expected != null && "notification.animation.redisplay".Equals(logEvent.EventType) && expected.Equals(TeakNotifId(logEvent.EventData))) {
+                    Debug.Log("[Test Driver] re-displayed " + expected);
+                    this.testContext["redisplaySeen"] = true;
+                    state(Test.TestState.Passed);
+                    return;
+                }
+                // Opened from the notification with no re-display first: nothing re-posted it.
+                Dictionary<string, object> payload = UsersJsonRequestPayload(logEvent);
+                object attributed = payload == null ? null : payload.GetValueOrDefault("teak_notif_id");
+                if (expected != null && !this.testContext.ContainsKey("redisplaySeen") && attributed != null && expected.Equals(Convert.ToString(attributed, CultureInfo.InvariantCulture))) {
+                    UnityEngine.Debug.LogError("[Test Driver] " + expected + " opened the game without being re-displayed");
+                    state(Test.TestState.Failed);
+                    return;
+                }
+                state(Test.TestState.Pending);
+            });
+    }
+
+    static string TeakNotifId(Dictionary<string, object> eventData) {
+        object id = eventData == null ? null : eventData.GetValueOrDefault("teakNotifId");
+        return id == null ? null : Convert.ToString(id, CultureInfo.InvariantCulture);
+    }
+#endif // UNITY_ANDROID && !UNITY_EDITOR
 
     const string DecimalPersonalizationKey = "cleanroom_decimal";
 
