@@ -157,13 +157,13 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
 
 `rake test:android` uninstalls the app (and its data) from the device, installs the last Android build, runs the whole TestDriver suite with nobody touching the device, and prints every test's result. It follows logcat and does what a player would: answers the notification permission prompt, taps each notification Teak displays, and comes back from Settings.
 
-* To build and run in one go: `rake package:download package:import config:all build:android:local test:android`, with one device attached or `ANDROID_SERIAL=<serial>`.
+* To build and run in one go: `rake package:download package:import config:all build:android:local test:android`, with one device attached or `ANDROID_SERIAL=<serial>`. That downloads the latest released SDK; with 4.3.17, "Re-displayed Animated Notification Opens Game" fails (see below).
 * Use a development build (the default `BUILD_TYPE`); the runner reads Teak's log lines from logcat, which a development build writes.
 * It only taps notifications this app posts.
 * Use a device without a lock screen PIN. The runner wakes the screen and dismisses the lock screen, but can't enter a PIN.
 * In "Re-displayed Animated Notification Opens Game" the runner turns the screen off once the notification displays and waits up to 60s for Teak to re-post it (`notification.animation.redisplay`). Then it wakes the device and taps the notification. If nothing is re-posted in 60s, it taps anyway and the test fails.
-  * An animating notification keeps `uiautomator` from ever dumping the shade, so the runner finds that row in SystemUI's own dump (`dumpsys activity service com.android.systemui/.SystemUIService NotificationStackScrollLayout`). That format has only been seen on Android 17 (Pixel 6a).
-  * If logcat says Android removed the notification's views as too large, the runner doesn't tap it and the test fails.
+  * An animating notification keeps `uiautomator` from ever dumping the shade, so the runner finds the re-posted notification's row there in SystemUI's own dump (`dumpsys activity service com.android.systemui/.SystemUIService NotificationStackScrollLayout`). That format has only been seen on Android 17 (Pixel 6a).
+  * If logcat has `Removed too large RemoteViews` for that notification, the runner doesn't tap it and the test fails. [The animated test creative](#the-animated-test-creative) has the size limits.
   * The test needs a Teak SDK with the animated re-display change. 4.3.17 doesn't have it, and teak-unity 4.3-stable still pins Android 4.3.17. [The steps one green run used to build one](https://linear.app/teakio/issue/C-2586#comment-cf9f7505) are on C-2586.
   * It needs the `test_animated_small` push on Teak SDK - Dev to arrive animated, which takes that app's `android_11_suppress_animated_notifications` feature turned off. With it on, the push isn't animated and there's nothing to re-display.
   * Below Android 12 (API 31), the test's own cutoff, it skips itself and reports Passed without testing anything.
@@ -177,7 +177,7 @@ If the app's process ends, or comes back as a new one, before the suite finishes
 
 `test_animated_small` is an Android creative and a local schedule on Teak SDK - Dev, with the two videos in `test-creatives/test_animated_small/` as its banner and large media.
 
-They're small so Android keeps the notification's views. Carrot samples a video at 15 frames a second, and each view holds one bitmap per frame at 4 bytes a pixel. On a Pixel 6a, Android removes views over 5,000,000 bytes and warns over 2,000,000. These come to 829,440 (banner) and 1,638,400 (large). To remake them:
+They're small so Android keeps the notification's views. Carrot samples a video at 15 frames a second, and each view holds one bitmap per frame at 4 bytes a pixel. By AOSP's defaults from Android 11 on, which a device can override, Android removes a view over 5,000,000 bytes and warns over 2,000,000; a Pixel 6a on Android 17 reports the same. These come to 829,440 (banner) and 1,638,400 (large). To remake them:
 
 ```sh
 cd test-creatives/test_animated_small
@@ -186,6 +186,8 @@ ffmpeg -y -f lavfi -i color=c=red:s=360x72:r=15 -f lavfi -i color=c=white:s=45x7
 ffmpeg -y -f lavfi -i color=c=red:s=320x160:r=15 -f lavfi -i color=c=white:s=40x160:r=15 \
   -filter_complex '[0]hue=h=n*45[bg];[bg][1]overlay=x=n*40:y=0' -frames:v 8 -c:v libx264 -pix_fmt yuv420p large.mp4
 ```
+
+A run doesn't read these files. After remaking one, upload it as the banner or large media of `test_animated_small`, under Notifications on Teak SDK - Dev (app `613659812345256`).
 
 ## deploy ##
 
