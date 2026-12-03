@@ -233,8 +233,14 @@ host = Thread.new do
       end
       say(seen ? "re-displayed #{id}" : "no re-display of #{id} in #{REDISPLAY_TIMEOUT}s, tapping anyway")
       say(tap_newest_notification ? "tapped notification #{id}" : "no notification #{id} to tap")
-      sleep REDISPLAY_OPEN_WAIT
-      unless focused_window.include?(PACKAGE)
+      # Stop at the first sight of the app: the next test may background it on purpose.
+      in_front = false
+      REDISPLAY_OPEN_WAIT.times do
+        break if (in_front = focused_window.include?(PACKAGE))
+
+        sleep 1
+      end
+      unless in_front
         say "the app isn't in front #{REDISPLAY_OPEN_WAIT}s after the tap, bringing it back"
         bring_app_back
       end
