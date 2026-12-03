@@ -112,8 +112,9 @@ def tap_node(node)
 end
 
 # Teak draws its notifications with the app's own layouts, so in the shade they're the rows holding
-# a view with one of the app's resource ids. A re-posted animated notification is drawn without that
-# layout, so failing those, a row headed with the app's name. The newest is on top.
+# a view with one of the app's resource ids. Android drops a notification's layout when it's too
+# large, as an animated one can be, so failing those, a row headed with the app's name. The newest is
+# on top.
 def tap_newest_notification
   adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
   adb('shell', 'wm', 'dismiss-keyguard')
