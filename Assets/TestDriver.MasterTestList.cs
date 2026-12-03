@@ -790,9 +790,10 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
     const string RedisplayTestName = "Re-displayed Animated Notification Opens Game";
 
     // Teak re-posts an animated notification after the screen turns off, and a tap on the re-posted
-    // one has to open the game. Below API 31 this test skips itself. test_animated is on the dashboard, an Android creative with
-    // video media, which Teak shows animated. During this test the runner turns the screen off when
-    // the notification displays, waits for Teak to re-post it, then wakes the device and taps it.
+    // one has to open the game. Below API 31 this test skips itself. test_animated is on the
+    // dashboard, an Android creative with video media, which Teak shows animated. During this test
+    // the runner turns the screen off when the notification displays, waits for Teak to re-post it,
+    // then wakes the device and taps it.
     Test RedisplayedAnimatedNotificationTest() {
         if (this.AndroidAPILevel < 31) {
             return TestBuilder.Build(RedisplayTestName, this)
