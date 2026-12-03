@@ -815,13 +815,14 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                 string expected = this.testContext.GetValueOrDefault("redisplayTeakNotifId") as string;
                 if (expected != null && "notification.animation.redisplay".Equals(logEvent.EventType) && expected.Equals(TeakNotifId(logEvent.EventData))) {
                     Debug.Log("[Test Driver] re-displayed " + expected);
+                    this.testContext["redisplaySeen"] = true;
                     state(Test.TestState.Passed);
                     return;
                 }
                 // Opened from the notification with no re-display first: nothing re-posted it.
                 Dictionary<string, object> payload = UsersJsonRequestPayload(logEvent);
                 object attributed = payload == null ? null : payload.GetValueOrDefault("teak_notif_id");
-                if (expected != null && attributed != null && expected.Equals(Convert.ToString(attributed, CultureInfo.InvariantCulture))) {
+                if (expected != null && !this.testContext.ContainsKey("redisplaySeen") && attributed != null && expected.Equals(Convert.ToString(attributed, CultureInfo.InvariantCulture))) {
                     UnityEngine.Debug.LogError("[Test Driver] " + expected + " opened the game without being re-displayed");
                     state(Test.TestState.Failed);
                     return;
