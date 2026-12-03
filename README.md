@@ -165,13 +165,27 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
   * An animating notification keeps `uiautomator` from ever dumping the shade, so the runner finds that row in SystemUI's own dump (`dumpsys activity service com.android.systemui/.SystemUIService NotificationStackScrollLayout`). That format has only been seen on Android 17 (Pixel 6a).
   * If logcat says Android removed the notification's views as too large, the runner doesn't tap it and the test fails.
   * The test needs a Teak SDK with the animated re-display change. 4.3.17 doesn't have it, and teak-unity 4.3-stable still pins Android 4.3.17. [The steps one green run used to build one](https://linear.app/teakio/issue/C-2586#comment-cf9f7505) are on C-2586.
-  * It needs the `test_animated` push on Teak SDK - Dev to arrive animated, which takes that app's `android_11_suppress_animated_notifications` feature turned off. With it on, the push isn't animated and there's nothing to re-display.
+  * It needs the `test_animated_small` push on Teak SDK - Dev to arrive animated, which takes that app's `android_11_suppress_animated_notifications` feature turned off. With it on, the push isn't animated and there's nothing to re-display.
   * Below Android 12 (API 31), the test's own cutoff, it skips itself and reports Passed without testing anything.
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
 If the app's process ends, or comes back as a new one, before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. An adb call that hangs for 120s also stops the run.
 
 `rake test:android` fails whenever the run doesn't pass, whether a test failed or the run didn't finish. The printed table (or, when the run stopped before the suite started, its message) and `results.json`'s `outcome` say which. Logcat and `results.json` go to `build/android-suite/<time>/`. `script/android-suite --help` has the options; the comment at the top of the script lists its exit statuses.
+
+### The animated test creative ###
+
+`test_animated_small` is an Android creative and a local schedule on Teak SDK - Dev, with the two videos in `test-creatives/test_animated_small/` as its banner and large media.
+
+They're small so Android keeps the notification's views. Carrot samples a video at 15 frames a second, and each view holds one bitmap per frame at 4 bytes a pixel. On a Pixel 6a, Android removes views over 5,000,000 bytes and warns over 2,000,000. These come to 829,440 (banner) and 1,638,400 (large). To remake them:
+
+```sh
+cd test-creatives/test_animated_small
+ffmpeg -y -f lavfi -i color=c=red:s=360x72:r=15 -f lavfi -i color=c=white:s=45x72:r=15 \
+  -filter_complex '[0]hue=h=n*45[bg];[bg][1]overlay=x=n*45:y=0' -frames:v 8 -c:v libx264 -pix_fmt yuv420p banner.mp4
+ffmpeg -y -f lavfi -i color=c=red:s=320x160:r=15 -f lavfi -i color=c=white:s=40x160:r=15 \
+  -filter_complex '[0]hue=h=n*45[bg];[bg][1]overlay=x=n*40:y=0' -frames:v 8 -c:v libx264 -pix_fmt yuv420p large.mp4
+```
 
 ## deploy ##
 
