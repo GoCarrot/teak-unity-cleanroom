@@ -185,8 +185,9 @@ end
 # The device-run rows on a physical iPhone or iPad. The app's log comes from devicectl's console,
 # which also carries os_log lines (stamped with the device's time) under OS_ACTIVITY_DT_MODE.
 class IosDevice
-  def initialize(udid:, bundle_id:, executable:, xctestrun:, extra:, out_dir:)
+  def initialize(udid:, bundle_id:, app_name:, executable:, xctestrun:, extra:, out_dir:)
     @udid = udid
+    @app_name = app_name
     @bundle_id = bundle_id
     @executable = executable
     @xctestrun = xctestrun
@@ -227,6 +228,15 @@ class IosDevice
     reader.join(5)
     abort "the driver failed, check airplane mode on the device: #{log}" unless driver.value.success?
     say '  airplane mode off'
+  end
+
+  def settings_page
+    log = File.join(@out_dir, "driver-#{@runs}.log")
+    env = { 'TEST_RUNNER_CLEANROOM_APP_NAME' => @app_name, 'TEST_RUNNER_CLEANROOM_BUNDLE_ID' => @bundle_id }
+    out, status = run('xcodebuild', 'test-without-building', '-xctestrun', @xctestrun, '-destination', "id=#{@udid}",
+                      '-only-testing:DriverUITests/Driver/testSettingsPage', *@extra, env: env)
+    File.write(log, out)
+    [status.success?, out.scrub.lines(chomp: true).grep(/\[driver\]/)]
   end
 
   def mark = @lock.synchronize { @events.size }
@@ -280,7 +290,9 @@ extra = options[:allow_provisioning_updates] ? %w[-allowProvisioningUpdates -all
 if options[:rows]
   xctestrun = build_driver(options, udid, out_dir, extra)
   install_fresh(udid, app, bundle_id)
-  device = IosDevice.new(udid: udid, bundle_id: bundle_id, executable: executable, xctestrun: xctestrun, extra: extra, out_dir: out_dir)
+  app_name = plist_value(app, 'CFBundleDisplayName') or abort "no CFBundleDisplayName in #{app}"
+  device = IosDevice.new(udid: udid, bundle_id: bundle_id, app_name: app_name, executable: executable,
+                         xctestrun: xctestrun, extra: extra, out_dir: out_dir)
   passed = DeviceRows.run(device, rows: options[:rows], trials: options[:trials], out_dir: out_dir,
                                   meta: { device: udid, bundle_id: bundle_id })
   device.kill

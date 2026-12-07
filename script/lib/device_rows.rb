@@ -12,6 +12,7 @@
 #   offline_lead          seconds the app should wait after identify so the cut lands first
 #   mark / events(mark)   DeviceRows::Event list logged since a mark
 #   active?(mark)         whether the app launched since the mark is the one in front
+#   settings_page         iOS only: [whether Settings came up on the app's page, the driver's lines]
 
 require 'json'
 require 'net/http'
@@ -37,7 +38,9 @@ module DeviceRows
     3 => { actions: %w[set-on-pause], kind: :background },
     4 => { actions: %w[set], kind: :retry, endpoint: '/me/profile' },
     5 => { actions: %w[set], kind: :retry, endpoint: '/me/profile' },
-    6 => { actions: %w[opt-out], kind: :retry, endpoint: '/me/channel_state.json' }
+    6 => { actions: %w[opt-out], kind: :retry, endpoint: '/me/channel_state.json' },
+    7 => { actions: %w[set-busy], kind: :background },
+    8 => { actions: %w[open-settings], kind: :settings }
   }.freeze
 
   # The app's own "[Device Run] ..." lines, the same on both platforms.
@@ -184,6 +187,20 @@ module DeviceRows
       delays: delays, evidence: events.map { |e| "#{e.at.strftime('%H:%M:%S.%L')} #{e.line}" } }
   end
 
+  def self.settings_link(device)
+    return { passed: false, why: 'not run: iOS only' } unless device.respond_to?(:settings_page)
+
+    mark = device.mark
+    # The same lead the offline rows use: long enough for the driver to be watching first.
+    device.launch("open-settings:0:#{device.offline_lead}")
+    identified = wait_for(device, mark, 90) { |e| e.name == 'run.identified' }
+    return { passed: false, why: 'not run: the app never identified', evidence: tail(device, mark) } unless identified
+
+    shown, driver_lines = device.settings_page
+    { passed: shown, why: shown ? nil : "Settings didn't come up on the app's page",
+      evidence: tail(device, mark) + driver_lines }
+  end
+
   def self.tail(device, mark)
     device.events(mark).last(20).map(&:line)
   end
@@ -202,13 +219,17 @@ module DeviceRows
     results = []
     rows.each do |number|
       row = ROWS.fetch(number)
-      runs = if row[:kind] == :background
-               row[:actions].product((1..trials).to_a).map { |action, i| ["#{action} #{i}", action] }
-             else
-               %i[restore exhaust].map { |mode| [mode.to_s, mode] }
+      runs = case row[:kind]
+             when :background then row[:actions].product((1..trials).to_a).map { |action, i| ["#{action} #{i}", action] }
+             when :retry then %i[restore exhaust].map { |mode| [mode.to_s, mode] }
+             else [[row[:actions].first, nil]]
              end
       runs.each do |name, arg|
-        result = row[:kind] == :background ? background(device, arg) : retry_ladder(device, row, arg)
+        result = case row[:kind]
+                 when :background then background(device, arg)
+                 when :retry then retry_ladder(device, row, arg)
+                 else settings_link(device)
+                 end
         results << { row: number, trial: name, at: Time.now.strftime('%Y-%m-%d %H:%M:%S %z'), **result }
         extra = [("delays #{result[:delays]}" if result[:delays]), ("profile #{result[:profile]}" if result[:profile]),
                  ("flush task held: #{result[:flush_task_held]}" unless result[:flush_task_held].nil?)].compact.join(', ')

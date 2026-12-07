@@ -194,9 +194,9 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 
 ## Backgrounding and retry checks on a device ##
 
-Six numbered rows check that player properties survive backgrounding and that requests retry. They're modes on the two runners, so the suite stays off:
+Numbered rows check that player properties survive backgrounding, that requests retry, and (row 8) the Settings link. They're modes on the two runners, so the suite stays off:
 
-* iOS (rows 1, 2, 4): `script/safari-links --app <built .app> --device <udid> --rows 1,2,4`
+* iOS (rows 1, 2, 4, 7, 8): `script/safari-links --app <built .app> --device <udid> --rows 1,2,4,7,8`
 * Android (rows 3, 5, 6): `script/android-suite --apk <apk> --package io.teak.app.unity.dev --rows 3,5,6`
 
 | Row | Platform | What happens | Passes when |
@@ -206,8 +206,10 @@ Six numbered rows check that player properties survive backgrounding and that re
 | 3 | Android | set a number from `OnApplicationPause(true)` | same |
 | 4, 5 | iOS, Android | cut the network, then set a number | retries come 2, 10 and 30s apart; the number lands once the network is back |
 | 6 | Android | cut the network, then opt out of push | retries come 2, 10 and 30s apart |
+| 7 | iOS | row 1 with a busy thread per core | same as row 1 |
+| 8 | iOS | call `OpenSettingsAppToThisAppsSettings` | Settings comes up on the app's page |
 
-On iOS each of rows 1 and 2 also reports whether Teak held its `io.teak.sdk.profileFlush` background task from the send to the reply.
+On iOS each of rows 1, 2 and 7 also reports whether Teak held its `io.teak.sdk.profileFlush` background task from the send to the reply.
 
 A pass on its own doesn't show a fix is there. Run a known-older SDK (`FL_TEAK_SDK_VERSION=4.3.17 rake package:download …`) to see what a row does without it.
 
