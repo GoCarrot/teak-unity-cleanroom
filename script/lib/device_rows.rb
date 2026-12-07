@@ -12,7 +12,8 @@
 #   offline_lead          seconds the app should wait after identify so the cut lands first
 #   mark / events(mark)   DeviceRows::Event list logged since a mark
 #   active?(mark)         whether the app launched since the mark is the one in front
-#   settings_page         iOS only: [whether Settings came up on the app's page, the driver's lines]
+#   settings_page { }     iOS only: start watching Settings, run the block once watching, and return
+#                         [whether it came up on the app's page, the driver's lines]
 
 require 'json'
 require 'net/http'
@@ -191,14 +192,18 @@ module DeviceRows
     return { passed: false, why: 'not run: iOS only' } unless device.respond_to?(:settings_page)
 
     mark = device.mark
-    # The same lead the offline rows use: long enough for the driver to be watching first.
-    device.launch("open-settings:0:#{device.offline_lead}")
-    identified = wait_for(device, mark, 90) { |e| e.name == 'run.identified' }
-    return { passed: false, why: 'not run: the app never identified', evidence: tail(device, mark) } unless identified
+    identified = nil
+    covered = false
+    shown, driver_lines = device.settings_page do
+      device.launch('open-settings:0:5')
+      identified = wait_for(device, mark, 90) { |e| e.name == 'run.identified' }
+      covered = identified && !device.active?(mark)
+    end
+    evidence = tail(device, mark) + driver_lines
+    return { passed: false, why: 'not run: the app never identified', evidence: evidence } unless identified
+    return { passed: false, why: COVERED, evidence: evidence } if covered
 
-    shown, driver_lines = device.settings_page
-    { passed: shown, why: shown ? nil : "Settings didn't come up on the app's page",
-      evidence: tail(device, mark) + driver_lines }
+    { passed: shown, why: shown ? nil : "Settings didn't come up on the app's page", evidence: evidence }
   end
 
   def self.tail(device, mark)

@@ -196,6 +196,7 @@ class IosDevice
     @events = []
     @lock = Mutex.new
     @runs = 0
+    @drives = 0
   end
 
   # Long enough for the driver to start and turn airplane mode on before the app acts.
@@ -215,12 +216,8 @@ class IosDevice
 
   # The driver restores the network itself, `seconds` after cutting it.
   def offline(seconds)
-    log = File.join(@out_dir, "driver-#{@runs}.log")
-    cut = Queue.new
-    env = { 'TEST_RUNNER_CLEANROOM_OFFLINE_SECONDS' => seconds.to_i.to_s, 'TEST_RUNNER_CLEANROOM_BUNDLE_ID' => @bundle_id }
-    driver, reader = spawn_streaming(['xcodebuild', 'test-without-building', '-xctestrun', @xctestrun,
-                                      '-destination', "id=#{@udid}", '-only-testing:DriverUITests/Driver/testOfflineWindow', *@extra],
-                                     env, log) { |line| cut << true if line.include?('[driver] offline') }
+    driver, reader, cut, log = drive('testOfflineWindow',
+                                     { 'TEST_RUNNER_CLEANROOM_OFFLINE_SECONDS' => seconds.to_i.to_s }, '[driver] offline')
     abort "the driver never turned airplane mode on, see #{log}" unless cut.pop(timeout: 120)
     say '  airplane mode on'
     yield
@@ -231,12 +228,16 @@ class IosDevice
   end
 
   def settings_page
-    log = File.join(@out_dir, "driver-#{@runs}.log")
-    env = { 'TEST_RUNNER_CLEANROOM_APP_NAME' => @app_name, 'TEST_RUNNER_CLEANROOM_BUNDLE_ID' => @bundle_id }
-    out, status = run('xcodebuild', 'test-without-building', '-xctestrun', @xctestrun, '-destination', "id=#{@udid}",
-                      '-only-testing:DriverUITests/Driver/testSettingsPage', *@extra, env: env)
-    File.write(log, out)
-    [status.success?, out.scrub.lines(chomp: true).grep(/\[driver\]/)]
+    abort 'the app has no CFBundleDisplayName' unless @app_name
+
+    lines = []
+    driver, reader, watching, log = drive('testSettingsPage', { 'TEST_RUNNER_CLEANROOM_APP_NAME' => @app_name },
+                                          'settings: waiting') { |line| lines << line if line.include?('[driver]') }
+    abort "the driver never started watching Settings, see #{log}" unless watching.pop(timeout: 120)
+    yield
+    driver.join
+    reader.join(5)
+    [driver.value.success?, lines]
   end
 
   def mark = @lock.synchronize { @events.size }
@@ -244,6 +245,19 @@ class IosDevice
   def active?(mark) = events(mark).any? { |e| e.name == 'app.active' }
 
   private
+
+  # Starts a driver test in the background. The queue gets a value once the driver prints `ready`.
+  def drive(test, env, ready)
+    log = File.join(@out_dir, "driver-#{@drives += 1}.log")
+    reached = Queue.new
+    driver, reader = spawn_streaming(['xcodebuild', 'test-without-building', '-xctestrun', @xctestrun,
+                                      '-destination', "id=#{@udid}", "-only-testing:DriverUITests/Driver/#{test}", *@extra],
+                                     env.merge('TEST_RUNNER_CLEANROOM_BUNDLE_ID' => @bundle_id), log) do |line|
+      yield line if block_given?
+      reached << true if line.include?(ready)
+    end
+    [driver, reader, reached, log]
+  end
 
   def record(line)
     stamp = line[/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+[+-]\d{4}/]
@@ -290,9 +304,8 @@ extra = options[:allow_provisioning_updates] ? %w[-allowProvisioningUpdates -all
 if options[:rows]
   xctestrun = build_driver(options, udid, out_dir, extra)
   install_fresh(udid, app, bundle_id)
-  app_name = plist_value(app, 'CFBundleDisplayName') or abort "no CFBundleDisplayName in #{app}"
-  device = IosDevice.new(udid: udid, bundle_id: bundle_id, app_name: app_name, executable: executable,
-                         xctestrun: xctestrun, extra: extra, out_dir: out_dir)
+  device = IosDevice.new(udid: udid, bundle_id: bundle_id, app_name: plist_value(app, 'CFBundleDisplayName'),
+                         executable: executable, xctestrun: xctestrun, extra: extra, out_dir: out_dir)
   passed = DeviceRows.run(device, rows: options[:rows], trials: options[:trials], out_dir: out_dir,
                                   meta: { device: udid, bundle_id: bundle_id })
   device.kill

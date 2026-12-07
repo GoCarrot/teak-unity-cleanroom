@@ -161,14 +161,12 @@ final class Driver: XCTestCase {
     // MARK: - Settings link
 
     /// Passes once Settings is in front on the page named CLEANROOM_APP_NAME. script/safari-links
-    /// --rows 8 starts it before the app calls openSettingsAppToThisAppsSettings.
+    /// --rows 8 launches the app only after the "waiting" line, so the app's call can't beat the watch.
     func testSettingsPage() throws {
         let env = ProcessInfo.processInfo.environment
         let name = env["CLEANROOM_APP_NAME"] ?? ""
         guard !name.isEmpty else { throw ConfigurationError.missingAppName }
-        app = XCUIApplication(bundleIdentifier: env["CLEANROOM_BUNDLE_ID"] ?? "io.teak.app.unity.dev")
         settings.terminate()  // so a page left open earlier can't pass
-        app.activate()
         log("settings: waiting for the app to open it")
         guard settings.wait(for: .runningForeground, timeout: 120) else {
             XCTFail("Settings never came to the foreground")
