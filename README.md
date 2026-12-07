@@ -212,7 +212,7 @@ A trial where the app never became active is reported as not run: a system alert
 
 Rows 1-3 run `--trials` times per way of setting (default 5). Rows 4-6 run twice: once with the network coming back before the ladder runs out (on Android about 5s after the first retry, on iOS when the driver's fixed window ends), once until `request.retry.exhausted`. They read `request.retry` lines, so the native SDK has to log them.
 
-On iOS the network cut is airplane mode, tapped in Control Center by the XCUITest driver. If a run dies mid-window, check the device isn't still in airplane mode.
+On iOS the XCUITest driver cuts the network: airplane mode from Control Center on an iPhone, airplane mode and Wi-Fi off from Settings on an iPad. If a run dies mid-window, check airplane mode is off and, on an iPad, Wi-Fi is on.
 
 The app takes one action per launch (`Assets/TestDriver.DeviceRun.cs`). Logs and `results.json` go to the runner's usual `build/` directory.
 
