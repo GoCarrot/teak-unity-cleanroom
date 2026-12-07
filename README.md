@@ -14,6 +14,10 @@ One command for the UPM half of the pre-release gate. It installs gems if needed
 
 The `UNITY_HOME` environment variable sets which Unity editor will be used for building, e.g. `UNITY_HOME=/Applications/Unity/Hub/Editor/2020.3.47f1`
 
+## Unity and adb ##
+
+Before each Unity run, rake turns off the editor's two adb-kill preferences, so a build doesn't end another run's `adb logcat`. They're per user, not per project: your interactive editor stops killing adb too. Other projects (such as teak-unity) are only covered once a cleanroom rake task has run Unity on the machine, and until someone turns a preference back on in the editor.
+
 ## AWS Credentials ##
 
 If AWS credentials are managed by `aws-vault` then use `aws-vault exec <user> -- <rake command>`
