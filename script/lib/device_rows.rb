@@ -122,7 +122,9 @@ module DeviceRows
       evidence: events.select { |e| %w[run.set session.state task].include?(e.name) || (send && e.id == send.id) }.map(&:line) }
   end
 
-  # mode :restore brings the network back about 5s after the first failure, :exhaust after the ladder.
+  # :restore brings the network back before the ladder runs out, :exhaust after it has. For :restore,
+  # Android does that about 5s after the first retry; iOS when the driver's fixed window ends,
+  # wherever in the ladder that falls.
   def self.retry_ladder(device, row, mode)
     value = rand(100_000..999_999)
     mark = device.mark

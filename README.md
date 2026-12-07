@@ -206,11 +206,11 @@ Six numbered rows check that player properties survive backgrounding and that re
 
 On iOS each of rows 1 and 2 also reports whether Teak held its `io.teak.sdk.profileFlush` background task from the send to the reply.
 
-A pass on its own doesn't show a fix is there: the released 4.3.17 passes row 1 and the `OnApplicationPause` half of row 2 too. Run a known-older SDK (`FL_TEAK_SDK_VERSION=4.3.17 rake package:download …`) to see what a row does without it.
+A pass on its own doesn't show a fix is there. Run a known-older SDK (`FL_TEAK_SDK_VERSION=4.3.17 rake package:download …`) to see what a row does without it.
 
 A trial where the app never became active is reported as not run: a system alert on the device does that.
 
-Rows 1-3 run `--trials` times per way of setting (default 5). Rows 4-6 run twice: once with the network coming back mid-ladder, once until `request.retry.exhausted`. They read `request.retry` lines, so the native SDK has to log them.
+Rows 1-3 run `--trials` times per way of setting (default 5). Rows 4-6 run twice: once with the network coming back before the ladder runs out (on Android about 5s after the first retry, on iOS when the driver's fixed window ends), once until `request.retry.exhausted`. They read `request.retry` lines, so the native SDK has to log them.
 
 On iOS the network cut is airplane mode, tapped in Control Center by the XCUITest driver. If a run dies mid-window, check the device isn't still in airplane mode.
 
