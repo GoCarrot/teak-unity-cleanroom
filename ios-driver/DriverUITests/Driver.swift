@@ -158,6 +158,26 @@ final class Driver: XCTestCase {
         }
     }
 
+    // MARK: - Settings link
+
+    /// Passes once Settings is in front on the page named CLEANROOM_APP_NAME. script/safari-links
+    /// --rows 8 launches the app only after the "waiting" line, so the app's call can't beat the watch.
+    func testSettingsPage() throws {
+        let env = ProcessInfo.processInfo.environment
+        let name = env["CLEANROOM_APP_NAME"] ?? ""
+        guard !name.isEmpty else { throw ConfigurationError.missingAppName }
+        settings.terminate()  // so a page left open earlier can't pass
+        log("settings: waiting for the app to open it")
+        guard settings.wait(for: .runningForeground, timeout: 120) else {
+            XCTFail("Settings never came to the foreground")
+            return
+        }
+        let shown = settings.navigationBars[name].waitForExistence(timeout: 10)
+        log("settings: in foreground, navigation bars \(settings.navigationBars.allElementsBoundByIndex.map(\.identifier))")
+        XCTAssertTrue(shown, "Settings is not on the \(name) page")
+        settings.terminate()
+    }
+
     // MARK: - Offline window
 
     /// Turns airplane mode on, puts the app back in front, and turns it off

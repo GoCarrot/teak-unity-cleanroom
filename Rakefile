@@ -170,6 +170,17 @@ def android_il2cpp?
   ENV.fetch('USE_IL2CPP_ON_ANDROID', true).to_s == 'true'
 end
 
+# A minified build is a release one (R8 only runs on release here). The manifest stays debuggable, so
+# Teak still writes the log lines the runners read.
+def android_minify?
+  ENV.fetch('ANDROID_MINIFY', false).to_s == 'true'
+end
+
+# MANAGED_STRIPPING=high (or low, medium) overrides the stripping level for one Android or iOS build.
+def stripping_args
+  ENV['MANAGED_STRIPPING'] ? ['--stripping', ENV['MANAGED_STRIPPING']] : []
+end
+
 def prod?
   BUILD_TYPE.to_s == 'prod'
 end
@@ -691,9 +702,12 @@ namespace :build do
 
     if play_upload?
       additional_args.concat(play_upload_args('teak-unity-cleanroom.aab', amazon: build_amazon))
-    elsif !prod?
+    elsif !prod? && !android_minify?
       additional_args.concat(['--debug'])
     end
+
+    additional_args.concat(['--minify']) if android_minify?
+    additional_args.concat(stripping_args)
 
     additional_args.concat(['--define', 'AMAZON']) if build_amazon
     additional_args.concat(['--define', 'USE_PRIME31']) if use_prime31?
@@ -730,7 +744,11 @@ namespace :build do
 
       # A debug-signed upload bundle is only good as a compile check: the first Play upload's key
       # becomes the app's upload key, so the file name says what signed it.
-      additional_args = play_upload? ? play_upload_args('teak-unity-cleanroom.debug-signed.aab') : ['--debug']
+      additional_args = if play_upload? then play_upload_args('teak-unity-cleanroom.debug-signed.aab')
+                        else android_minify? ? [] : ['--debug']
+                        end
+      additional_args.concat(['--minify']) if android_minify?
+      additional_args.concat(stripping_args)
       additional_args.concat(['--define', 'USE_UNITY_IAP']) if use_unity_iap?
       additional_args.concat(['--define', 'UNITY_FACEBOOK']) if use_facebook?
       additional_args.concat(['--il2cpp']) if android_il2cpp?
@@ -752,7 +770,7 @@ namespace :build do
   task ios: ['ios:all']
 
   task webgl: %i[iap:v4 warnings_as_errors] do
-    raise "Need to build using Unity 2020" unless UNITY_HOME =~ /202\d/
+    raise 'WebGL needs Unity 2020 or newer' unless UNITY_HOME =~ /202\d|[67]000\./
 
     begin
       tmpdir = Dir.mktmpdir
@@ -794,6 +812,7 @@ namespace :ios do
     additional_args = ['--ios-lifecycle', IOS_LIFECYCLE, '--ios-sdk', IOS_SDK, '--build-type', BUILD_TYPE]
     additional_args.concat(['--debug']) unless prod?
     additional_args.concat(['--define', 'UNITY_FACEBOOK']) if use_facebook?
+    additional_args.concat(stripping_args)
 
     print_build_msg 'iOS', Args: additional_args
 

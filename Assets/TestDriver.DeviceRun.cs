@@ -15,6 +15,8 @@ using System.Runtime.InteropServices;
 //   set-in-background
 //                   iOS only: background the app, and set the number from the native
 //                   did-enter-background notification, after Teak has ended the session
+//   set-busy        spin a thread per core, then set-background
+//   open-settings   open Settings on this app's page, <seconds> after identify
 //   opt-out         opt out of platform push, <seconds> after identify
 //   opt-in          make platform push available again
 //
@@ -95,6 +97,15 @@ public partial class TestDriver {
                 this.SetDeviceRunNumber();
                 Utils.BackgroundApp();
                 break;
+            case "set-busy":
+                StartBusyThreads();
+                this.SetDeviceRunNumber();
+                Utils.BackgroundApp();
+                break;
+            case "open-settings":
+                LogDeviceRun("open settings can_open=" + Teak.Instance.CanOpenSettingsAppToThisAppsSettings);
+                Teak.Instance.OpenSettingsAppToThisAppsSettings();
+                break;
             case "set-on-pause":
                 this.deviceRunSetOnPause = true;
                 Utils.BackgroundApp();
@@ -122,6 +133,18 @@ public partial class TestDriver {
     private void SetDeviceRunNumber() {
         LogDeviceRun("set " + DeviceRunAttribute + "=" + this.deviceRunNumber);
         Teak.Instance.SetNumericAttribute(DeviceRunAttribute, this.deviceRunNumber);
+    }
+
+    // CPU load that outlasts the backgrounding. It ends when the process does.
+    private static void StartBusyThreads() {
+        LogDeviceRun("busy threads " + Environment.ProcessorCount);
+        for (int i = 0; i < Environment.ProcessorCount; i++) {
+            new System.Threading.Thread(() => {
+                while (true) {
+                    System.Threading.Thread.SpinWait(1000);
+                }
+            }) { IsBackground = true }.Start();
+        }
     }
 
     private IEnumerator SetDeviceRunPushState(Teak.Channel.State state) {

@@ -104,15 +104,24 @@ public class BuildPlayer
         });
     }
 
-    // Set when a Play upload overrides bundleVersionCode, so the tracked ProjectSettings.asset
-    // keeps its value and later APK builds don't inherit the upload's number.
-    static int? restoreBundleVersionCode = null;
+    // Each setting a build overrides adds its undo here, so the tracked ProjectSettings.asset keeps
+    // its values and later builds don't inherit them.
+    static Action restoreAfterBuild = null;
+
+    static void OverrideStrippingLevel(BuildTargetGroup group, Dictionary<string, object> args) {
+        string level = GetStringArg(args, "stripping", null);
+        if (level == null) return;
+
+        ManagedStrippingLevel previous = PlayerSettings.GetManagedStrippingLevel(group);
+        restoreAfterBuild += () => PlayerSettings.SetManagedStrippingLevel(group, previous);
+        PlayerSettings.SetManagedStrippingLevel(group, (ManagedStrippingLevel)Enum.Parse(typeof(ManagedStrippingLevel), level, true));
+        Debug.Log("[teak-unity-cleanroom] Managed stripping level " + PlayerSettings.GetManagedStrippingLevel(group));
+    }
 
     static void DoBuildPlayer(BuildPlayerOptions buildPlayerOptions) {
         BuildReport report = BuildPipeline.BuildPlayer(buildPlayerOptions);
-        if (restoreBundleVersionCode.HasValue) {
-            PlayerSettings.Android.bundleVersionCode = restoreBundleVersionCode.Value;
-        }
+        restoreAfterBuild?.Invoke();
+        restoreAfterBuild = null;
         if(report.summary.result == BuildResult.Succeeded) {
             // Preserve the merged AndroidManifest.xml
             if (buildPlayerOptions.target == BuildTarget.Android) {
@@ -178,7 +187,8 @@ public class BuildPlayer
         int versionCode;
         if (System.Int32.TryParse(GetStringArg(parsedArgs, "version-code", null), out versionCode)) {
             Debug.Log("[teak-unity-cleanroom] Setting bundleVersionCode to " + versionCode);
-            restoreBundleVersionCode = PlayerSettings.Android.bundleVersionCode;
+            int previousVersionCode = PlayerSettings.Android.bundleVersionCode;
+            restoreAfterBuild += () => PlayerSettings.Android.bundleVersionCode = previousVersionCode;
             PlayerSettings.Android.bundleVersionCode = versionCode;
         }
 
@@ -241,6 +251,11 @@ public class BuildPlayer
 #endif
 
         PlayerSettings.Android.androidIsGame = true;
+        bool previousMinify = PlayerSettings.Android.minifyRelease;
+        restoreAfterBuild += () => PlayerSettings.Android.minifyRelease = previousMinify;
+        PlayerSettings.Android.minifyRelease = parsedArgs.ContainsKey("minify");
+        Debug.Log("[teak-unity-cleanroom] Minify release " + PlayerSettings.Android.minifyRelease);
+        OverrideStrippingLevel(BuildTargetGroup.Android, parsedArgs);
 
         BuildPlayerOptions buildPlayerOptions = new BuildPlayerOptions();
         buildPlayerOptions.scenes = BuildPlayer.scenes;
@@ -344,6 +359,8 @@ public class BuildPlayer
 
         // Debug build?
         bool isDevelopmentBuild = parsedArgs.ContainsKey("debug");
+
+        OverrideStrippingLevel(BuildTargetGroup.iOS, parsedArgs);
 
         BuildPlayerOptions buildPlayerOptions = new BuildPlayerOptions();
         buildPlayerOptions.scenes = BuildPlayer.scenes;
