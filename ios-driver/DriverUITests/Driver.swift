@@ -14,6 +14,7 @@ final class Driver: XCTestCase {
     private let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
     private var app: XCUIApplication!
     private var appName = ""
+    private var turnedWifiOff = false
 
     /// Simulator only: a host file holding how many /session_stop requests the app's current session
     /// has sent since its last other request (see ios-suite for why).
@@ -159,15 +160,18 @@ final class Driver: XCTestCase {
 
     // MARK: - Offline window
 
-    /// Turns airplane mode on from Control Center, puts the app back in front, and turns it off
+    /// Turns airplane mode on, puts the app back in front, and turns it off
     /// again CLEANROOM_OFFLINE_SECONDS later. script/safari-links --rows runs it: there's no way to
     /// signal a driver on a device, so the window's length is fixed up front.
     func testOfflineWindow() throws {
         let env = ProcessInfo.processInfo.environment
         let seconds = TimeInterval(env["CLEANROOM_OFFLINE_SECONDS"] ?? "") ?? 60
         app = XCUIApplication(bundleIdentifier: env["CLEANROOM_BUNDLE_ID"] ?? "io.teak.app.unity.dev")
+        // XCTest taps through alerts on its own. Only let it answer the app's local network prompt;
+        // true means handled, so anything else stays as it is.
+        addUIInterruptionMonitor(withDescription: "other alerts") { !$0.label.contains("local network") }
         defer {
-            XCTAssertTrue(setAirplaneMode(false), "airplane mode is still on")
+            XCTAssertTrue(setAirplaneMode(false), "airplane mode or Wi-Fi was not restored")
             app.activate()
             log("online")
         }
@@ -180,9 +184,63 @@ final class Driver: XCTestCase {
         Thread.sleep(forTimeInterval: seconds)
     }
 
-    /// Opens Control Center (a swipe down from the top right), sets the airplane mode button, and
-    /// closes it. True once the button reads the wanted state.
+    /// True once airplane mode reads the wanted state.
     private func setAirplaneMode(_ on: Bool) -> Bool {
+        UIDevice.current.userInterfaceIdiom == .pad ? setAirplaneModeInSettings(on) : setAirplaneModeInControlCenter(on)
+    }
+
+    /// On an iPad mini with iPadOS 27, swiping down from the top right opens the app switcher, not
+    /// Control Center, so this uses Settings. That iPad also keeps Wi-Fi on in airplane mode, so Wi-Fi
+    /// is switched off too, and back on first: iPadOS remembers how Wi-Fi was left in airplane mode.
+    /// The airplane switch is set with the Wi-Fi page open, which works because iPad Settings keeps its
+    /// sidebar on screen.
+    private func setAirplaneModeInSettings(_ on: Bool) -> Bool {
+        settings.terminate()  // it may be left on some other page
+        settings.activate()
+        if on {
+            guard setSwitch("com.apple.settings.airplaneMode", to: true), openWifiPage() else { return false }
+            if settings.switches["wifiSettings.powerToggle"].firstMatch.value as? String == "1" {
+                turnedWifiOff = true
+                return setSwitch("wifiSettings.powerToggle", to: false)
+            }
+            return true
+        }
+        var restored = true
+        if turnedWifiOff {
+            restored = openWifiPage() && setSwitch("wifiSettings.powerToggle", to: true)
+        }
+        return setSwitch("com.apple.settings.airplaneMode", to: false) && restored
+    }
+
+    private func openWifiPage() -> Bool {
+        let row = settings.buttons["com.apple.settings.wifi"].firstMatch
+        guard row.waitForExistence(timeout: 10) else {
+            log("no Wi-Fi row in Settings")
+            return false
+        }
+        row.tap()
+        return settings.switches["wifiSettings.powerToggle"].firstMatch.waitForExistence(timeout: 10)
+    }
+
+    private func setSwitch(_ identifier: String, to on: Bool) -> Bool {
+        let row = settings.switches[identifier].firstMatch
+        guard row.waitForExistence(timeout: 10) else {
+            log("no \(identifier) switch in Settings")
+            return false
+        }
+        let wanted = on ? "1" : "0"
+        let before = row.value as? String
+        log("\(identifier) reads \(before ?? "(nothing)")")
+        if before != wanted {
+            row.switches.firstMatch.tap()  // the row holds the switch itself
+            Thread.sleep(forTimeInterval: 1)
+        }
+        return row.value as? String == wanted
+    }
+
+    /// Opens Control Center (a swipe down from the top right), sets the airplane mode button, and
+    /// closes it.
+    private func setAirplaneModeInControlCenter(_ on: Bool) -> Bool {
         let topRight = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.0))
         topRight.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.6)))
         defer {
