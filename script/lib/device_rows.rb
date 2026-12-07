@@ -13,7 +13,6 @@
 #   mark / events(mark)   DeviceRows::Event list logged since a mark
 #   active?(mark)         whether the app launched since the mark is the one in front
 
-require 'fileutils'
 require 'json'
 require 'net/http'
 require 'uri'
@@ -189,6 +188,15 @@ module DeviceRows
     device.events(mark).last(20).map(&:line)
   end
 
+  # The opt-out row leaves the player opted out, which later notification tests on the device would
+  # trip on.
+  def self.restore_push(device)
+    mark = device.mark
+    device.launch('opt-in:0:3')
+    reply = wait_for(device, mark, 90) { |e| e.line.include?('platform push reply') }
+    puts "[rows] #{reply ? reply.line.sub('[Device Run] ', '') : 'platform push NOT restored, opt the test player back in'}"
+  end
+
   # Runs the rows, prints each trial, writes results.json. True when every trial passed.
   def self.run(device, rows:, trials:, out_dir:, meta:)
     results = []
@@ -208,6 +216,7 @@ module DeviceRows
         $stdout.flush
         File.write(File.join(out_dir, 'results.json'), JSON.pretty_generate(meta.merge(results: results)))
       end
+      restore_push(device) if row[:actions].include?('opt-out')
     end
     puts "[rows] #{results.count { |r| r[:passed] }}/#{results.size} passed, results in #{File.join(out_dir, 'results.json')}"
     results.all? { |r| r[:passed] }
