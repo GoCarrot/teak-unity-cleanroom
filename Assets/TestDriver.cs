@@ -163,7 +163,9 @@ public partial class TestDriver : MonoBehaviour
 
         this.teakInterface = GetComponent<TeakInterface>();
 
-        if (File.Exists(Path.Combine(Application.persistentDataPath, LinkModeMarker))) {
+        // A device run keeps the suite off the same way, and acts once the user is identified.
+        bool deviceRun = this.LoadDeviceRun();
+        if (deviceRun || File.Exists(Path.Combine(Application.persistentDataPath, LinkModeMarker))) {
             Debug.Log("[Test Driver] link mode, suite not started");
             this.linkMode = true;
             this.testList = new List<Test>();
@@ -213,6 +215,9 @@ public partial class TestDriver : MonoBehaviour
     }
 
     void OnApplicationPause(bool isPaused) {
+        if (isPaused) {
+            this.DeviceRunPaused();
+        }
         if(isPaused && this.testEnumerator != null) {
             this.testEnumerator.Current.Background();
         }
@@ -336,6 +341,7 @@ public partial class TestDriver : MonoBehaviour
 
 #if TEAK_4_2_OR_NEWER
     void OnUserData(Teak.UserData userData) {
+        this.StartDeviceRun();
         if (this.testEnumerator != null) {
             this.testEnumerator.Current.UserData(userData);
         }
