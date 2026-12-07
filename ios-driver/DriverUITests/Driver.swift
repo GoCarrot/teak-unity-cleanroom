@@ -192,6 +192,8 @@ final class Driver: XCTestCase {
     /// On an iPad mini with iPadOS 27, swiping down from the top right opens the app switcher, not
     /// Control Center, so this uses Settings. That iPad also keeps Wi-Fi on in airplane mode, so Wi-Fi
     /// is switched off too, and back on first: iPadOS remembers how Wi-Fi was left in airplane mode.
+    /// The airplane switch is set with the Wi-Fi page open, which works because iPad Settings keeps its
+    /// sidebar on screen.
     private func setAirplaneModeInSettings(_ on: Bool) -> Bool {
         settings.terminate()  // it may be left on some other page
         settings.activate()
