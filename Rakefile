@@ -306,6 +306,10 @@ end
 #
 def unity(*args, quit: true, nographics: true)
   require_unity!
+  # Otherwise the editor kills the shared adb server, ending other runs' adb sessions.
+  %w[AndroidADBKillServerOnExit AndroidADBKillExternalInstance].each do |pref|
+    sh "defaults write com.unity3d.UnityEditor5.x #{pref} -int 0", verbose: false
+  end
   manifest_parameters = {
     use_unity_purchasing: purchasing_plugin == :unity_purchasing,
     unity_purchasing_version: unity_iap_version,
