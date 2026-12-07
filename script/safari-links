@@ -8,7 +8,12 @@
 #
 #   script/safari-links --app path/to/App.app --device <udid>
 #
-# Exit status: 0 every tap passed, 1 a tap failed or the run couldn't be set up.
+# With --rows it runs device-run rows on the same install, driver and device instead of tapping links
+# (script/lib/device_rows.rb); no page is served.
+#
+#   script/safari-links --app path/to/App.app --device <udid> --rows 1,2,4
+#
+# Exit status: 0 every tap or trial passed, 1 one failed or the run couldn't be set up.
 
 require 'fileutils'
 require 'json'
@@ -16,7 +21,9 @@ require 'open3'
 require 'optparse'
 require 'shellwords'
 require 'socket'
+require 'time'
 require 'tmpdir'
+require_relative 'lib/device_rows'
 
 ROOT = File.expand_path('..', __dir__)
 PAGE_DIR = File.join(ROOT, 'safari-links')
@@ -24,11 +31,13 @@ DRIVER_PROJECT = File.join(ROOT, 'ios-driver', 'CleanroomDriver.xcodeproj')
 LINK_MODE_MARKER = 'safari-link-mode'
 SAFARI = 'com.apple.mobilesafari'
 
-options = { port: 8404, settle: 10, wait: 60 }
+options = { port: 8404, settle: 10, wait: 60, trials: 5 }
 OptionParser.new do |o|
   o.banner = 'Usage: script/safari-links --app App.app --device UDID [options]'
   o.on('--app PATH', 'Built .app to install') { |v| options[:app] = File.expand_path(v) }
   o.on('--device UDID', 'Physical device UDID') { |v| options[:device] = v }
+  o.on('--rows LIST', Array, 'Run these device-run rows instead of tapping links') { |v| options[:rows] = v.map { |r| Integer(r) } }
+  o.on('--trials N', Integer, "Trials per backgrounding row (default #{options[:trials]})") { |v| options[:trials] = v }
   o.on('--port PORT', Integer, "Page server port (default #{options[:port]})") { |v| options[:port] = v }
   o.on('--host HOST', 'Address the device reaches this Mac at (default: its LAN address)') { |v| options[:host] = v }
   o.on('--only LABEL', 'Run just the link with this text') { |v| options[:only] = v }
@@ -138,6 +147,114 @@ rescue Errno::ESRCH
   nil
 end
 
+def kill_app(udid, executable)
+  json = File.join(Dir.tmpdir, "safari-links-procs-#{Process.pid}.json")
+  out, status = run('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json)
+  abort "couldn't list the device's processes:\n#{out}" unless status.success? && File.exist?(json)
+
+  procs = JSON.parse(File.read(json)).dig('result', 'runningProcesses') || []
+  procs.select { |p| p['executable'].to_s.include?("/#{executable}") }.each do |p|
+    run('xcrun', 'devicectl', 'device', 'process', 'terminate', '--device', udid, '--pid', p['processIdentifier'].to_s, '--kill')
+  end
+  sleep 2
+ensure
+  FileUtils.rm_f(json)
+end
+
+# Builds the XCUITest driver for the device unless asked not to, and returns its .xctestrun.
+def build_driver(options, udid, out_dir, extra)
+  driver_data = File.join(ROOT, 'build', 'DriverDerivedData')
+  unless options[:skip_driver_build]
+    say 'building driver'
+    build_out, build_status = run('xcodebuild', 'build-for-testing', '-project', DRIVER_PROJECT, '-scheme', 'Driver',
+                                  '-destination', "id=#{udid}", '-derivedDataPath', driver_data, *extra)
+    File.write(File.join(out_dir, 'driver-build.log'), build_out)
+    abort "driver build failed, see #{File.join(out_dir, 'driver-build.log')}" unless build_status.success?
+  end
+  xctestrun = Dir.glob(File.join(driver_data, 'Build', 'Products', '*iphoneos*.xctestrun')).max_by { |f| File.mtime(f) }
+  abort "no device driver under #{driver_data}, run without --skip-driver-build" unless xctestrun
+  xctestrun
+end
+
+def install_fresh(udid, app, bundle_id)
+  say 'installing app'
+  run('xcrun', 'devicectl', 'device', 'uninstall', 'app', '--device', udid, bundle_id)
+  run!('xcrun', 'devicectl', 'device', 'install', 'app', '--device', udid, app)
+end
+
+# The device-run rows on a physical iPhone or iPad. The app's log comes from devicectl's console,
+# which also carries os_log lines (stamped with the device's time) under OS_ACTIVITY_DT_MODE.
+class IosDevice
+  def initialize(udid:, bundle_id:, executable:, xctestrun:, extra:, out_dir:)
+    @udid = udid
+    @bundle_id = bundle_id
+    @executable = executable
+    @xctestrun = xctestrun
+    @extra = extra
+    @out_dir = out_dir
+    @events = []
+    @lock = Mutex.new
+    @runs = 0
+  end
+
+  # Long enough for the driver to start and turn airplane mode on before the app acts.
+  def offline_lead = 40
+
+  def launch(spec)
+    stop(@console)
+    env = { 'TEAK_CLEANROOM_DEVICE_RUN' => spec, 'OS_ACTIVITY_DT_MODE' => 'enable' }
+    @console, = spawn_streaming(['xcrun', 'devicectl', 'device', 'process', 'launch', '--console', '--terminate-existing',
+                                 '--device', @udid, '--environment-variables', JSON.generate(env), @bundle_id],
+                                {}, File.join(@out_dir, "console-#{@runs += 1}.log")) { |line| record(line) }
+  end
+
+  def kill
+    kill_app(@udid, @executable)
+  end
+
+  # The driver restores the network itself, `seconds` after cutting it.
+  def offline(seconds)
+    log = File.join(@out_dir, "driver-#{@runs}.log")
+    cut = Queue.new
+    env = { 'TEST_RUNNER_CLEANROOM_OFFLINE_SECONDS' => seconds.to_i.to_s, 'TEST_RUNNER_CLEANROOM_BUNDLE_ID' => @bundle_id }
+    driver, reader = spawn_streaming(['xcodebuild', 'test-without-building', '-xctestrun', @xctestrun,
+                                      '-destination', "id=#{@udid}", '-only-testing:DriverUITests/Driver/testOfflineWindow', *@extra],
+                                     env, log) { |line| cut << true if line.include?('[driver] offline') }
+    abort "the driver never turned airplane mode on, see #{log}" unless cut.pop(timeout: 120)
+    say '  airplane mode on'
+    yield
+    driver.join
+    reader.join(5)
+    abort "the driver failed, check airplane mode on the device: #{log}" unless driver.value.success?
+    say '  airplane mode off'
+  end
+
+  def mark = @lock.synchronize { @events.size }
+  def events(mark) = @lock.synchronize { @events[mark..] }
+  def active?(mark) = events(mark).any? { |e| e.name == 'app.active' }
+
+  private
+
+  def record(line)
+    stamp = line[/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+[+-]\d{4}/]
+    at = stamp ? Time.strptime(stamp, '%Y-%m-%d %H:%M:%S.%N%z') : Time.now
+    event = DeviceRows.app_event(line, at)
+    event ||= DeviceRows::Event.new(at: at, name: 'app.active', line: line) if line.start_with?('-> sceneDidBecomeActive', '-> applicationDidBecomeActive')
+    if event.nil? && (task = line[/\[Test Driver\] background task .*/])
+      event = DeviceRows::Event.new(at: at, name: 'task', line: task)
+    end
+    if event.nil? && (text = line[/\[Test Driver\] teak event (?:request|session)\..*/])
+      request = text.match(%r{teak event (request\.[a-z.]+) (/\S+) id=(\S+)})
+      event = if request
+                DeviceRows::Event.new(at: at, name: request[1], endpoint: request[2], id: request[3], line: text)
+              elsif text.include?('teak event session.state')
+                DeviceRows::Event.new(at: at, name: 'session.state', line: text)
+              end
+    end
+    @lock.synchronize { @events << event } if event
+  end
+end
+
 app = options[:app]
 udid = options[:device]
 bundle_id = plist_value(app, 'CFBundleIdentifier') or abort "no CFBundleIdentifier in #{app}"
@@ -158,6 +275,18 @@ children = []
 at_exit { children.each { |child| stop(child) } }
 %w[INT TERM].each { |signal| trap(signal) { exit 130 } }
 
+extra = options[:allow_provisioning_updates] ? %w[-allowProvisioningUpdates -allowProvisioningDeviceRegistration] : []
+
+if options[:rows]
+  xctestrun = build_driver(options, udid, out_dir, extra)
+  install_fresh(udid, app, bundle_id)
+  device = IosDevice.new(udid: udid, bundle_id: bundle_id, executable: executable, xctestrun: xctestrun, extra: extra, out_dir: out_dir)
+  passed = DeviceRows.run(device, rows: options[:rows], trials: options[:trials], out_dir: out_dir,
+                                  meta: { device: udid, bundle_id: bundle_id })
+  device.kill
+  exit(passed ? 0 : 1)
+end
+
 # Page
 abort 'the page server needs the webrick gem (gem install webrick)' unless system('ruby', '-e', 'require "webrick"', out: File::NULL, err: File::NULL)
 server_wait, = spawn_streaming(['ruby', '-run', '-e', 'httpd', PAGE_DIR, '-p', options[:port].to_s, '-b', '0.0.0.0'], {},
@@ -172,23 +301,10 @@ reached = false
 end
 abort "the page isn't reachable at #{page_url}, see #{File.join(out_dir, 'server.log')}" unless reached
 
-# Driver
-driver_data = File.join(ROOT, 'build', 'DriverDerivedData')
-extra = options[:allow_provisioning_updates] ? %w[-allowProvisioningUpdates -allowProvisioningDeviceRegistration] : []
-unless options[:skip_driver_build]
-  say 'building driver'
-  build_out, build_status = run('xcodebuild', 'build-for-testing', '-project', DRIVER_PROJECT, '-scheme', 'Driver',
-                                '-destination', "id=#{udid}", '-derivedDataPath', driver_data, *extra)
-  File.write(File.join(out_dir, 'driver-build.log'), build_out)
-  abort "driver build failed, see #{File.join(out_dir, 'driver-build.log')}" unless build_status.success?
-end
-xctestrun = Dir.glob(File.join(driver_data, 'Build', 'Products', '*iphoneos*.xctestrun')).max_by { |f| File.mtime(f) }
-abort "no device driver under #{driver_data}, run without --skip-driver-build" unless xctestrun
+xctestrun = build_driver(options, udid, out_dir, extra)
 
 # App: fresh install, with the marker that keeps the suite from starting.
-say 'installing app'
-run('xcrun', 'devicectl', 'device', 'uninstall', 'app', '--device', udid, bundle_id)
-run!('xcrun', 'devicectl', 'device', 'install', 'app', '--device', udid, app)
+install_fresh(udid, app, bundle_id)
 Dir.mktmpdir('safari-links-marker') do |dir|
   marker = File.join(dir, LINK_MODE_MARKER)
   File.write(marker, "1\n")
@@ -198,6 +314,8 @@ Dir.mktmpdir('safari-links-marker') do |dir|
 end
 
 # The app's log. A cold tap launches the app from outside, so there is no console to attach to.
+# idevicesyslog waits silently for a device it can't see, which would read as every signal missing.
+abort "idevicesyslog can't see #{udid}: it isn't in idevice_id -l" unless run!('idevice_id', '-l').split.include?(udid)
 syslog_path = File.join(out_dir, 'syslog.log')
 syslog = []
 syslog_lock = Mutex.new
@@ -205,20 +323,6 @@ syslog_wait, = spawn_streaming(['idevicesyslog', '-u', udid, '-p', executable, '
   syslog_lock.synchronize { syslog << line }
 end
 children << syslog_wait
-
-def kill_app(udid, executable)
-  json = File.join(Dir.tmpdir, "safari-links-procs-#{Process.pid}.json")
-  out, status = run('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json)
-  abort "couldn't list the device's processes:\n#{out}" unless status.success? && File.exist?(json)
-
-  procs = JSON.parse(File.read(json)).dig('result', 'runningProcesses') || []
-  procs.select { |p| p['executable'].to_s.include?("/#{executable}") }.each do |p|
-    run('xcrun', 'devicectl', 'device', 'process', 'terminate', '--device', udid, '--pid', p['processIdentifier'].to_s, '--kill')
-  end
-  sleep 2
-ensure
-  FileUtils.rm_f(json)
-end
 
 def open_page(udid, page_url)
   run!('xcrun', 'devicectl', 'device', 'process', 'launch', '--device', udid, '--terminate-existing',
