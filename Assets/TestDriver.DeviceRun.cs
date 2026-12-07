@@ -47,16 +47,24 @@ public partial class TestDriver {
 #endif
     }
 
-    /// <summary>Reads the launch's action. False when there isn't one.</summary>
+    /// <summary>
+    /// Reads the launch's action. False when none was asked for. One that can't be read is logged
+    /// and not run, with the suite still off.
+    /// </summary>
     private bool LoadDeviceRun() {
         string spec = DeviceRunSpec();
         if (string.IsNullOrEmpty(spec)) {
             return false;
         }
         string[] parts = spec.Split(':');
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        if (parts.Length != 3 ||
+            !double.TryParse(parts[1], System.Globalization.NumberStyles.Float, culture, out this.deviceRunNumber) ||
+            !float.TryParse(parts[2], System.Globalization.NumberStyles.Float, culture, out this.deviceRunDelay)) {
+            LogDeviceRun("bad action \"" + spec + "\", wanted <action>:<number>:<seconds>");
+            return true;
+        }
         this.deviceRunAction = parts[0];
-        this.deviceRunNumber = double.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
-        this.deviceRunDelay = float.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
         LogDeviceRun("action " + spec + " user " + this.teakInterface.TeakUserId);
         return true;
     }

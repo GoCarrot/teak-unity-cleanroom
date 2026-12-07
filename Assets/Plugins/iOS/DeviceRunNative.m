@@ -5,7 +5,8 @@
 
 // The native half of a device run (Assets/TestDriver.DeviceRun.cs).
 //
-// Logs the background tasks Teak holds, which show whether the app is kept awake for a send:
+// In a device run (launched with TEAK_CLEANROOM_DEVICE_RUN), logs the background tasks Teak holds,
+// which show whether the app is kept awake for a send:
 //
 //   [Test Driver] background task begin <name> id=<n>
 //   [Test Driver] background task end id=<n>
@@ -61,6 +62,8 @@ void TeakCleanroomSetOnBackground(const char* key, double value) {
 @implementation TeakCleanroomDeviceRun
 
 + (void)load {
+    if (NSProcessInfo.processInfo.environment[@"TEAK_CLEANROOM_DEVICE_RUN"] == nil) return;
+
     Method begin = class_getInstanceMethod([UIApplication class], @selector(beginBackgroundTaskWithName:expirationHandler:));
     Method end = class_getInstanceMethod([UIApplication class], @selector(endBackgroundTask:));
     sBeginTask = (void*)method_setImplementation(begin, (IMP)BeginTask);

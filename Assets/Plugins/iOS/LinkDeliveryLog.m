@@ -13,8 +13,10 @@
 //
 //   [Test Driver] teak event request.send users.json launch_link=<url | (none)>
 //   [Test Driver] teak event deep_link.<name> <message or event data as JSON>
-//   [Test Driver] teak event request.<name> <endpoint> id=<request_id> <fields>
-//       for /me/profile and /me/channel_state.json
+//
+// and in a device run (launched with TEAK_CLEANROOM_DEVICE_RUN):
+//
+//   [Test Driver] teak event request.<name> /me/profile id=<request_id> <fields>
 //   [Test Driver] teak event session.state <old> -> <new>
 
 static void LogDelivery(NSString* path, NSString* type, NSURL* url) {
@@ -28,17 +30,20 @@ static NSString* OneLine(id data) {
     return json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : [data description];
 }
 
+static BOOL IsDeviceRun(void) {
+    return NSProcessInfo.processInfo.environment[@"TEAK_CLEANROOM_DEVICE_RUN"] != nil;
+}
+
 // The request events a device run reads: what was sent, what came back, and each retry.
 static void LogRequestEvent(NSString* event, NSDictionary* data) {
     NSString* endpoint = data[@"endpoint"];
-    if (![endpoint isEqualToString:@"/me/profile"] && ![endpoint isEqualToString:@"/me/channel_state.json"]) return;
+    if (![endpoint isEqualToString:@"/me/profile"]) return;
 
     NSDictionary* body = [data[@"payload"] isKindOfClass:[NSDictionary class]] ? data[@"payload"] : @{};
     NSMutableDictionary* fields = [NSMutableDictionary dictionary];
     if ([event isEqualToString:@"request.send"]) {
         fields[@"number_attributes"] = body[@"number_attributes"];
         fields[@"profile_seq"] = body[@"profile_seq"];
-        fields[@"state"] = body[@"state"];
     } else if ([event isEqualToString:@"request.reply"]) {
         fields[@"status"] = body[@"status"];
         fields[@"response_time"] = data[@"response_time"];
@@ -53,11 +58,12 @@ static void LogRequestEvent(NSString* event, NSDictionary* data) {
 
 static void LogTeakEvent(NSString* event, NSDictionary* payload) {
     id data = payload[@"event_data"];
-    if ([event hasPrefix:@"request."] && [data isKindOfClass:[NSDictionary class]]) {
-        LogRequestEvent(event, data);
-    }
-    if ([event isEqualToString:@"session.state"] && [data isKindOfClass:[NSDictionary class]]) {
-        os_log(OS_LOG_DEFAULT, "[Test Driver] teak event session.state %{public}@ -> %{public}@", data[@"old_state"], data[@"state"]);
+    if (IsDeviceRun() && [data isKindOfClass:[NSDictionary class]]) {
+        if ([event hasPrefix:@"request."]) {
+            LogRequestEvent(event, data);
+        } else if ([event isEqualToString:@"session.state"]) {
+            os_log(OS_LOG_DEFAULT, "[Test Driver] teak event session.state %{public}@ -> %{public}@", data[@"old_state"], data[@"state"]);
+        }
     }
     if ([event isEqualToString:@"request.send"] && [data isKindOfClass:[NSDictionary class]]) {
         if ([data[@"endpoint"] hasSuffix:@"/users.json"] && [data[@"payload"] isKindOfClass:[NSDictionary class]]) {
