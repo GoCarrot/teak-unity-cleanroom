@@ -108,11 +108,25 @@ public class BuildPlayer
     // keeps its value and later APK builds don't inherit the upload's number.
     static int? restoreBundleVersionCode = null;
 
+    // Set the same way, for --stripping.
+    static Action restoreStrippingLevel = null;
+
+    static void OverrideStrippingLevel(BuildTargetGroup group, Dictionary<string, object> args) {
+        string level = GetStringArg(args, "stripping", null);
+        if (level == null) return;
+
+        ManagedStrippingLevel previous = PlayerSettings.GetManagedStrippingLevel(group);
+        restoreStrippingLevel = () => PlayerSettings.SetManagedStrippingLevel(group, previous);
+        PlayerSettings.SetManagedStrippingLevel(group, (ManagedStrippingLevel)Enum.Parse(typeof(ManagedStrippingLevel), level, true));
+        Debug.Log("[teak-unity-cleanroom] Managed stripping level " + PlayerSettings.GetManagedStrippingLevel(group));
+    }
+
     static void DoBuildPlayer(BuildPlayerOptions buildPlayerOptions) {
         BuildReport report = BuildPipeline.BuildPlayer(buildPlayerOptions);
         if (restoreBundleVersionCode.HasValue) {
             PlayerSettings.Android.bundleVersionCode = restoreBundleVersionCode.Value;
         }
+        restoreStrippingLevel?.Invoke();
         if(report.summary.result == BuildResult.Succeeded) {
             // Preserve the merged AndroidManifest.xml
             if (buildPlayerOptions.target == BuildTarget.Android) {
@@ -241,6 +255,9 @@ public class BuildPlayer
 #endif
 
         PlayerSettings.Android.androidIsGame = true;
+        PlayerSettings.Android.minifyRelease = parsedArgs.ContainsKey("minify");
+        Debug.Log("[teak-unity-cleanroom] Minify release " + PlayerSettings.Android.minifyRelease);
+        OverrideStrippingLevel(BuildTargetGroup.Android, parsedArgs);
 
         BuildPlayerOptions buildPlayerOptions = new BuildPlayerOptions();
         buildPlayerOptions.scenes = BuildPlayer.scenes;
@@ -344,6 +361,8 @@ public class BuildPlayer
 
         // Debug build?
         bool isDevelopmentBuild = parsedArgs.ContainsKey("debug");
+
+        OverrideStrippingLevel(BuildTargetGroup.iOS, parsedArgs);
 
         BuildPlayerOptions buildPlayerOptions = new BuildPlayerOptions();
         buildPlayerOptions.scenes = BuildPlayer.scenes;
