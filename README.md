@@ -189,6 +189,33 @@ ffmpeg -y -f lavfi -i color=c=red:s=320x160:r=15 -f lavfi -i color=c=white:s=40x
 
 A run doesn't read these files. After remaking one, upload it as the banner or large media of `test_animated_small`, under Notifications on Teak SDK - Dev (app `613659812345256`).
 
+## Backgrounding and retry checks on a device ##
+
+Six numbered rows check that player properties survive backgrounding and that requests retry. They're modes on the two runners, so the suite stays off:
+
+* iOS (rows 1, 2, 4): `script/safari-links --app <built .app> --device <udid> --rows 1,2,4`
+* Android (rows 3, 5, 6): `script/android-suite --apk <apk> --package io.teak.app.unity.dev --rows 3,5,6`
+
+| Row | Platform | What happens | Passes when |
+| --- | --- | --- | --- |
+| 1 | iOS | set a number, leave the app at once | the profile has it after the app is killed 4s later |
+| 2 | iOS | set a number from `OnApplicationPause(true)`, and in other trials from did-enter-background | same |
+| 3 | Android | set a number from `OnApplicationPause(true)` | same |
+| 4, 5 | iOS, Android | cut the network, then set a number | retries come 2, 10 and 30s apart; the number lands once the network is back |
+| 6 | Android | cut the network, then opt out of push | retries come 2, 10 and 30s apart |
+
+On iOS each of rows 1 and 2 also reports whether Teak held its `io.teak.sdk.profileFlush` background task from the send to the reply.
+
+A pass on its own doesn't show a fix is there: the released 4.3.17 passes row 1 and the `OnApplicationPause` half of row 2 too. Run a known-older SDK (`FL_TEAK_SDK_VERSION=4.3.17 rake package:download …`) to see what a row does without it.
+
+A trial where the app never became active is reported as not run: a system alert on the device does that.
+
+Rows 1-3 run `--trials` times per way of setting (default 5). Rows 4-6 run twice: once with the network coming back mid-ladder, once until `request.retry.exhausted`. They read `request.retry` lines, so the native SDK has to log them.
+
+On iOS the network cut is airplane mode, tapped in Control Center by the XCUITest driver. If a run dies mid-window, check the device isn't still in airplane mode.
+
+The app takes one action per launch (`Assets/TestDriver.DeviceRun.cs`). Logs and `results.json` go to the runner's usual `build/` directory.
+
 ## deploy ##
 
 Deploys the build.
