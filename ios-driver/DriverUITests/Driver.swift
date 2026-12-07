@@ -157,6 +157,54 @@ final class Driver: XCTestCase {
         }
     }
 
+    // MARK: - Offline window
+
+    /// Turns airplane mode on from Control Center, puts the app back in front, and turns it off
+    /// again CLEANROOM_OFFLINE_SECONDS later. script/safari-links --rows runs it: there's no way to
+    /// signal a driver on a device, so the window's length is fixed up front.
+    func testOfflineWindow() throws {
+        let env = ProcessInfo.processInfo.environment
+        let seconds = TimeInterval(env["CLEANROOM_OFFLINE_SECONDS"] ?? "") ?? 60
+        app = XCUIApplication(bundleIdentifier: env["CLEANROOM_BUNDLE_ID"] ?? "io.teak.app.unity.dev")
+        defer {
+            XCTAssertTrue(setAirplaneMode(false), "airplane mode is still on")
+            app.activate()
+            log("online")
+        }
+        guard setAirplaneMode(true) else {
+            XCTFail("couldn't turn airplane mode on")
+            return
+        }
+        app.activate()
+        log("offline")
+        Thread.sleep(forTimeInterval: seconds)
+    }
+
+    /// Opens Control Center (a swipe down from the top right), sets the airplane mode button, and
+    /// closes it. True once the button reads the wanted state.
+    private func setAirplaneMode(_ on: Bool) -> Bool {
+        let topRight = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.0))
+        topRight.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.6)))
+        defer {
+            let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99))
+            bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+        }
+
+        let button = springboard.descendants(matching: .any)["airplane-mode-button"].firstMatch
+        guard button.waitForExistence(timeout: 10) else {
+            log("no airplane mode button, springboard shows:\n\(springboard.debugDescription)")
+            return false
+        }
+        let wanted = on ? "1" : "0"
+        let before = button.value as? String
+        log("airplane mode reads \(before ?? "(nothing)")")
+        if before != wanted {
+            button.tap()
+            Thread.sleep(forTimeInterval: 1)
+        }
+        return button.value as? String == wanted
+    }
+
     // MARK: - Session stop hold
 
     /// The app is in the foreground: the next background starts a fresh hold.

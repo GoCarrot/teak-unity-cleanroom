@@ -19,6 +19,8 @@ require 'json'
 require 'open3'
 require 'optparse'
 require 'rexml/document'
+require 'time'
+require_relative 'lib/device_rows'
 require_relative 'lib/suite_log'
 
 ROOT = File.expand_path('..', __dir__)
@@ -35,13 +37,15 @@ REDISPLAY_OPEN_WAIT = 10
 SYSTEMUI = 'com.android.systemui/.SystemUIService'
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
 
-options = { timeout: 2400, installer: 'com.android.vending' }
+options = { timeout: 2400, installer: 'com.android.vending', trials: 5 }
 OptionParser.new do |o|
   o.banner = 'Usage: script/android-suite --apk APK --package NAME [options]'
   o.on('--apk PATH', 'Built APK to install') { |v| options[:apk] = File.expand_path(v) }
   o.on('--package NAME', 'Its package name') { |v| options[:package] = v }
   o.on('--serial SERIAL', 'adb device serial (default: the only one attached)') { |v| options[:serial] = v }
   o.on('--installer NAME', "Installer ref (default #{options[:installer]})") { |v| options[:installer] = v }
+  o.on('--rows LIST', Array, 'Run these device-run rows instead of the suite') { |v| options[:rows] = v.map { |r| Integer(r) } }
+  o.on('--trials N', Integer, "Trials per backgrounding row (default #{options[:trials]})") { |v| options[:trials] = v }
   o.on('--timeout SECONDS', Integer, "Whole-run cap (default #{options[:timeout]})") { |v| options[:timeout] = v }
   o.on('--out DIR', 'Where logs and results go (default build/android-suite/<time>)') { |v| options[:out] = File.expand_path(v) }
 end.parse!
@@ -245,6 +249,80 @@ rescue Errno::ESRCH
   nil
 end
 %w[INT TERM].each { |signal| trap(signal) { exit 130 } }
+
+# The device-run rows on the attached device. Teak's log lines are JSON in logcat.
+class AndroidDevice
+  def initialize(logcat, log_path)
+    @events = []
+    @lock = Mutex.new
+    Thread.new do
+      File.open(log_path, 'w') do |log|
+        logcat.each_line do |raw|
+          line = raw.scrub.chomp
+          log.puts(line)
+          log.flush
+          record(line)
+        end
+      end
+    end
+  end
+
+  # adb's network switches take effect at once, so the app only needs to wait a few seconds.
+  def offline_lead = 8
+
+  def launch(spec)
+    kill
+    wake
+    adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}", '--es', 'teak_device_run', spec)
+  end
+
+  def kill
+    adb('shell', 'am', 'force-stop', PACKAGE)
+  end
+
+  # Restores whichever radios were on, as soon as the block is done.
+  def offline(_seconds)
+    on = { 'wifi' => 'wifi_on', 'data' => 'mobile_data' }.select do |_, setting|
+      adb('shell', 'settings', 'get', 'global', setting).strip != '0'
+    end.keys
+    begin
+      on.each { |radio| adb('shell', 'svc', radio, 'disable') }
+      say "#{on.join(' and ')} off"
+      yield
+    ensure
+      on.each { |radio| adb('shell', 'svc', radio, 'enable') }
+      say "#{on.join(' and ')} back on"
+    end
+  end
+
+  def mark = @lock.synchronize { @events.size }
+  def events(mark) = @lock.synchronize { @events[mark..] }
+  def active?(_mark) = focused_window.include?(PACKAGE)
+
+  private
+
+  def record(line)
+    stamp = line[/\A\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}/]
+    at = stamp ? Time.strptime("#{Time.now.year}-#{stamp}", '%Y-%m-%d %H:%M:%S.%L') : Time.now
+    event = DeviceRows.app_event(line, at)
+    if event.nil? && line.include?('"event_type"')
+      text = line.gsub('\\/', '/')
+      if (name = text[/"event_type":"(request\.[a-z_.]+|session\.state)"/, 1])
+        event = DeviceRows::Event.new(at: at, name: name, endpoint: text[/"endpoint":"([^"]+)"/, 1],
+                                      id: text[/"request_id":"([^"]+)"/, 1], line: text[/\{.*/])
+      end
+    end
+    @lock.synchronize { @events << event } if event
+  end
+end
+
+if options[:rows]
+  device = AndroidDevice.new(logcat_out, File.join(out_dir, 'logcat.txt'))
+  passed = DeviceRows.run(device, rows: options[:rows], trials: options[:trials], out_dir: out_dir,
+                                  meta: { device: options[:serial] || adb('get-serialno').strip, package: PACKAGE })
+  device.kill
+  exit(passed ? 0 : 1)
+end
 
 # The host side runs on its own thread, so a slow tap never holds up reading the log.
 host_events = Queue.new
