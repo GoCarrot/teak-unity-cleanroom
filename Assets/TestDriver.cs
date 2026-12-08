@@ -58,8 +58,9 @@ public partial class TestDriver : MonoBehaviour
 #endif
 
     string testPurchaseSku = "io.teak.app.sku.dollar";
-    // The App Store Connect id for the same product: the prod app already owns io.teak.app.sku.dollar.
-    const string testPurchaseAppleSku = "io.teak.app.unity.dev.dollar";
+    // The App Store Connect id for the same product. The dev app has its own, because the prod
+    // app already owns io.teak.app.sku.dollar.
+    string testPurchaseAppleSku => Application.identifier.EndsWith(".dev") ? "io.teak.app.unity.dev.dollar" : this.testPurchaseSku;
 
 #if TEAK_IAP_V4 || TEAK_IAP_V5
     // A purchase link that arrived before the product was fetched; started once it is.
@@ -855,10 +856,10 @@ public partial class TestDriver : MonoBehaviour
             Debug.Log("[TestDriver-UnityIAP] OnPurchaseConfirmed");
 #if UNITY_IOS
             this.LogAppReceipt("confirmed");
-#endif
             string jws = order.Info.Apple?.jwsRepresentation;
             Debug.Log("[TestDriver-UnityIAP] jwsRepresentation length=" + (jws == null ? "null" : jws.Length.ToString()));
             Teak.Instance.ReportStoreKit2Transaction(jws);
+#endif
         };
         this.storeController.OnPurchaseFailed += (FailedOrder order) => {
             Debug.Log("[TestDriver-UnityIAP] OnPurchaseFailed: " + order.FailureReason + " " + order.Details);

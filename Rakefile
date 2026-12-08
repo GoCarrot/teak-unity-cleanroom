@@ -234,7 +234,8 @@ end
 
 namespace :iap do
   task(:v4) { $unity_iap_store = :v4; announce_unity_iap }
-  # iOS builds stay on IAP 4 unless IOS_IAP=5 (StoreKit 2 spike).
+  # iOS builds stay on IAP 4 unless IOS_IAP=5, which reports StoreKit 2 purchases to Teak
+  # and needs Teak 4.3.18 or newer.
   task :ios do
     $unity_iap_store = ENV['IOS_IAP'].to_s == '5' ? :ios_v5 : :v4
     announce_unity_iap
