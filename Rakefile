@@ -339,16 +339,12 @@ def unity(*args, quit: true, nographics: true)
 
   # Keep UNITY_PURCHASING_V5 in lockstep with the manifest version: present iff unity_iap_v5?.
   # Composes with existing .rsp content (e.g. TEAK_NOT_AVAILABLE) rather than clobbering.
-  # FORCE_SK1=1 (iOS, IAP 5) defines TEAK_FORCE_SK1 so TestDriver sets StoreKitSelector.forceStoreKit1.
-  spike_defines = { 'UNITY_PURCHASING_V5' => unity_iap_v5?, 'TEAK_FORCE_SK1' => ENV['FORCE_SK1'].to_s == '1' }
   UNITY_COMPILERS.each do |compiler|
     rsp_path = "Assets/#{compiler}.rsp"
-    next unless spike_defines.values.any? || File.exist?(rsp_path)
+    next unless unity_iap_v5? || File.exist?(rsp_path)
     lines = File.exist?(rsp_path) ? File.readlines(rsp_path, chomp: true) : []
-    spike_defines.each do |name, on|
-      lines.reject! { |l| l.strip == "-define:#{name}" }
-      lines << "-define:#{name}" if on
-    end
+    lines.reject! { |l| l.strip == '-define:UNITY_PURCHASING_V5' }
+    lines << '-define:UNITY_PURCHASING_V5' if unity_iap_v5?
     File.write(rsp_path, lines.map { |l| "#{l}\n" }.join)
   end
 
