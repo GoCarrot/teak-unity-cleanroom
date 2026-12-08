@@ -581,15 +581,11 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                 // is what makes the resulting Sentry report a meaningful end-to-end check.
                 //
                 // Verifying the breadcrumbs actually land on the report is a manual Sentry-dashboard
-                // step (see C-840) -- nothing in game code can read the outbound Raven payload.
+                // step -- nothing in game code can read the outbound Raven payload.
                 //
-                // Both platforms emit an observable "exception" log event we assert on for teeth:
-                // Android log.exception() and iOS reportWithHelper: (the caught-exception path, since
-                // C-843) both ship event_type "exception" with type = the exception name -- which is
-                // "ReportTestException" on both (getSimpleName() / NSException.name), so the assert
-                // keys identically with no per-platform split. Heads up: the harness has no per-test
-                // timeout, so if that event never arrives this test HANGS rather than fails -- the
-                // on-device event-arrival check is the load-bearing ship-time QA gate (C-840).
+                // Both platforms log an "exception" event for the report, with the test exception's
+                // message, "Version: <sdk version>", as its value. Match on that, not on the type:
+                // R8 renames the exception class in a minified Android build.
                 TestBuilder.Build("Trigger SDK Exception (Sentry breadcrumbs)", this)
                     .ExcludeWebGL()
                     .WhenStarted((Action<Test.TestState> state) => {
@@ -599,8 +595,8 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                     .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
                         if ("exception".Equals(logEvent.EventType) &&
                             logEvent.EventData != null &&
-                            logEvent.EventData.ContainsKey("type") &&
-                            "ReportTestException".Equals(logEvent.EventData["type"] as string)) {
+                            logEvent.EventData.ContainsKey("value") &&
+                            (logEvent.EventData["value"] as string)?.StartsWith("Version: ") == true) {
                             state(Test.TestState.Passed);
                         } else {
                             state(Test.TestState.Pending);
