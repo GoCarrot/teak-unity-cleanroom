@@ -12,7 +12,7 @@
 #
 # Needs a development build, which writes Teak's log lines to logcat. Exit status: 0 all passed,
 # 1 a test failed, 2 the run didn't finish (install or uninstall failed, crash, exit, timeout,
-# logcat ended, adb hung, bad arguments).
+# logcat ended, adb hung, bad arguments) or the test list read doesn't match the app's count.
 
 require 'fileutils'
 require 'json'
@@ -470,9 +470,12 @@ interrupted = case outcome
               when :adb_hung then suite.interrupt('No adb')
               when :exited then suite.interrupt(crash_at ? 'Crashed' : 'App exited')
               end
+outcome = :bad_test_list if outcome == :complete && suite.list_error
 suite.print_results("#{options[:serial] || 'device'}, #{PACKAGE}")
 
 case outcome
+when :bad_test_list
+  puts suite.list_error
 when :exited
   if crash_at
     puts "CRASHED in \"#{interrupted&.name}\":"
