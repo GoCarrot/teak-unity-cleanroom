@@ -27,7 +27,10 @@ module DeviceRows
   # Inside the 10s profile batch timer, so only a send made at backgrounding can land the value.
   KILL_AFTER = 4
   BATCH_SECONDS = 10
-  RUNGS = [2, 10, 30].freeze
+  # Carrot's settings give /me/profile this retry ladder.
+  SERVER_LADDER = [2, 10, 30].freeze
+  # Teak's own, for an endpoint the server gives none: one retry.
+  DEFAULT_LADDER = [2].freeze
   # The ladder's jitter, plus room for timer and log latency.
   RUNG_TOLERANCE = 2.5
 
@@ -37,9 +40,9 @@ module DeviceRows
     # just after, so row 2 sets on both sides. Android's pause handler already runs after.
     2 => { actions: %w[set-on-pause set-in-background], kind: :background },
     3 => { actions: %w[set-on-pause], kind: :background },
-    4 => { actions: %w[set], kind: :retry, endpoint: '/me/profile' },
-    5 => { actions: %w[set], kind: :retry, endpoint: '/me/profile' },
-    6 => { actions: %w[opt-out], kind: :retry, endpoint: '/me/channel_state.json' },
+    4 => { actions: %w[set], kind: :retry, endpoint: '/me/profile', ladder: SERVER_LADDER },
+    5 => { actions: %w[set], kind: :retry, endpoint: '/me/profile', ladder: SERVER_LADDER },
+    6 => { actions: %w[opt-out], kind: :retry, endpoint: '/me/channel_state.json', ladder: DEFAULT_LADDER },
     7 => { actions: %w[set-busy], kind: :background },
     8 => { actions: %w[open-settings], kind: :settings }
   }.freeze
@@ -174,14 +177,16 @@ module DeviceRows
     problems = []
     problems << 'no request.retry line' if retries.empty?
     problems << "#{sends.size} sends for #{retries.size} retries" unless sends.size == retries.size + 1
-    delays.each_with_index do |d, i|
-      problems << "rung #{i + 1} was #{d}s, wanted #{RUNGS[i]}s" unless RUNGS[i] && (d - RUNGS[i]).abs <= RUNG_TOLERANCE
+    ladder = row[:ladder]
+    delays.first(ladder.size).each_with_index do |d, i|
+      problems << "rung #{i + 1} was #{d}s, wanted #{ladder[i]}s" if (d - ladder[i]).abs > RUNG_TOLERANCE
     end
+    # The network can come back before the ladder runs out, so only the exhaust trial has to use it all.
+    problems << "#{retries.size} retries, wanted #{ladder.size}" if retries.size > ladder.size || (mode == :exhaust && retries.size < ladder.size)
     if mode == :restore
       problems << 'no accepted reply after the network came back' unless landed
       problems << "profile reads #{read.inspect}, set #{value}" if row[:endpoint] == '/me/profile' && read.to_f != value
     else
-      problems << "#{retries.size} retries, wanted #{RUNGS.size}" unless retries.size == RUNGS.size
       problems << 'no request.retry.exhausted' unless exhausted
     end
     { passed: problems.empty?, why: problems.empty? ? nil : problems.join('; '), value: value, profile: read,
@@ -226,7 +231,8 @@ module DeviceRows
       row = ROWS.fetch(number)
       runs = case row[:kind]
              when :background then row[:actions].product((1..trials).to_a).map { |action, i| ["#{action} #{i}", action] }
-             when :retry then %i[restore exhaust].map { |mode| [mode.to_s, mode] }
+             # A single retry fires too soon to bring the network back for it.
+             when :retry then (row[:ladder].size > 1 ? %i[restore exhaust] : %i[exhaust]).map { |mode| [mode.to_s, mode] }
              else [[row[:actions].first, nil]]
              end
       runs.each do |name, arg|

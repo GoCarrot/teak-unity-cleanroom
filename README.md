@@ -211,7 +211,7 @@ Numbered rows check that player properties survive backgrounding, that requests 
 | 2 | iOS | set a number from `OnApplicationPause(true)`, and in other trials from did-enter-background | same |
 | 3 | Android | set a number from `OnApplicationPause(true)` | same |
 | 4, 5 | iOS, Android | cut the network, then set a number | retries come 2, 10 and 30s apart; the number lands once the network is back |
-| 6 | Android | cut the network, then opt out of push | retries come 2, 10 and 30s apart |
+| 6 | Android | cut the network, then opt out of push | Teak retries once, about 2s later, then gives up |
 | 7 | iOS | row 1 with a busy thread per core | same as row 1 |
 | 8 | iOS | call `OpenSettingsAppToThisAppsSettings` | Settings comes up on the app's page |
 
@@ -221,7 +221,7 @@ A pass on its own doesn't show a fix is there. Run a known-older SDK (`FL_TEAK_S
 
 A trial where the app never became active is reported as not run: a system alert on the device does that.
 
-Rows 1-3 run `--trials` times per way of setting (default 5). Rows 4-6 run twice: once with the network coming back before the ladder runs out (on Android about 5s after the first retry, on iOS when the driver's fixed window ends), once until `request.retry.exhausted`. They read `request.retry` lines, so the native SDK has to log them.
+Rows 1-3 run `--trials` times per way of setting (default 5). Rows 4 and 5 run twice: once with the network coming back before the ladder runs out (on Android about 5s after the first retry, on iOS when the driver's fixed window ends), once until `request.retry.exhausted`. Their 2, 10 and 30s come from the server's settings for `/me/profile`. The server gives the opt-out none, so row 6 sees Teak's own single retry and only runs until `request.retry.exhausted`; it needs 4.3.18.beta1 or newer. They read `request.retry` lines, so the native SDK has to log them.
 
 On iOS the XCUITest driver cuts the network: airplane mode from Control Center on an iPhone, airplane mode and Wi-Fi off from Settings on an iPad. If a run dies mid-window, check airplane mode is off and, on an iPad, Wi-Fi is on.
 
