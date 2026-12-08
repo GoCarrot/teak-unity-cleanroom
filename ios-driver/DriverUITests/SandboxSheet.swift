@@ -1,7 +1,7 @@
 import XCTest
 
 /// The steps of a sandbox purchase that automation takes, one test each: screenshot the system
-/// sheet, tap Purchase on it, dismiss the "all set" alert. None of them types a password.
+/// sheet, tap Purchase on it, dismiss the "all set" alert.
 final class SandboxSheet: XCTestCase {
     /// Taps OK on the "You're all set" purchase-complete alert, so the phone isn't left with it up.
     /// Returns whether it found and dismissed one.
