@@ -12,8 +12,8 @@
 #   script/ios-suite --app path/to/App.app --device <udid>
 #   script/ios-suite --app path/to/App.app --simulator <udid|booted>
 #
-# Exit status: 0 all passed, 1 a test failed, 2 the run didn't finish (crash, exit, timeout), or
-# --crash-at was given and the crash never happened.
+# Exit status: 0 all passed, 1 a test failed, 2 the run didn't finish (crash, exit, timeout), the
+# test list read doesn't match the app's count, or --crash-at was given and the crash never happened.
 
 require 'fileutils'
 require 'json'
@@ -438,6 +438,7 @@ interrupted = case outcome
               when :driver_exited then suite.interrupt('No driver')
               when :exited then suite.interrupt(crashed ? 'Crashed' : 'App exited')
               end
+outcome = :bad_test_list if outcome == :complete && suite.list_error
 suite.print_results("#{destination.label}, #{bundle_id}")
 
 case outcome
@@ -456,6 +457,8 @@ when :exited
 when :launch_failed
   puts "The app never started the suite. Last lines of #{app_log}:"
   File.readlines(app_log).last(15).each { |line| puts "  #{line.chomp}" } if File.exist?(app_log)
+when :bad_test_list
+  puts suite.list_error
 when :unknown_crash_at
   puts "--crash-at \"#{options[:crash_at]}\" isn't in this build's test list; stopped."
 when :timeout

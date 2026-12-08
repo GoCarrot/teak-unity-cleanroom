@@ -143,6 +143,8 @@ A test that needs a link opened from outside the app logs `[Test Driver] externa
 
 If the app dies before the suite finishes, the run stops, the test it died in is marked Crashed, and the crash report path and faulting frames are printed. The rest are marked Not run. If no report can be found, it prints the signal the app died from instead (from the device console, or the simulator's log). `CRASH_AT="<test name>"` makes a debug build crash just before that test, to check this works.
 
+A run also fails when the test names it read don't match the count the app logged (`outcome` `bad_test_list`): other output split or swallowed a line, and a test missing from the list can't fail. Run it again.
+
 Logs, the driver's result bundle and `results.json` go to `build/ios-suite/<time>/`. `script/ios-suite --help` has the options.
 
 ## Tapping universal links in Safari ##
@@ -178,7 +180,7 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
   * Below Android 12 (API 31), the test's own cutoff, it skips itself and reports Passed without testing anything.
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
-If the app's process ends, or comes back as a new one, before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. An adb call that hangs for 120s also stops the run.
+If the app's process ends, or comes back as a new one, before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. An adb call that hangs for 120s also stops the run. As on iOS, a finished run whose test list doesn't match the app's count fails as `bad_test_list`.
 
 `rake test:android` fails whenever the run doesn't pass, whether a test failed or the run didn't finish. The printed table (or, when the run stopped before the suite started, its message) and `results.json`'s `outcome` say which. Logcat and `results.json` go to `build/android-suite/<time>/`. `script/android-suite --help` has the options; the comment at the top of the script lists its exit statuses.
 

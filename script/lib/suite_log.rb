@@ -11,6 +11,7 @@ class SuiteLog
 
   def initialize
     @entries = []
+    @announced = nil
     @current = nil
     @complete = false
   end
@@ -27,6 +28,7 @@ class SuiteLog
   def feed(line)
     case line
     when /\[Test Driver\] tests: (\d+)/
+      @announced = Regexp.last_match(1).to_i
       @entries = []
       @current = nil
     when /\[Test Driver\] test (.+)$/
@@ -43,6 +45,15 @@ class SuiteLog
     when /\[Test Driver\] suite complete/
       @complete = true
     end
+  end
+
+  # What's wrong with the test list, or nil. A name line lost or split by other output leaves its
+  # test off the list, where a failure wouldn't show.
+  def list_error
+    return if @announced == @entries.size
+
+    count = @announced ? "announced #{@announced}" : 'logged no count'
+    "Read #{@entries.size} test names, but the app #{count}. Run it again."
   end
 
   # Marks every test without a result Not run, then prints the table.
