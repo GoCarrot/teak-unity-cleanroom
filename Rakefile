@@ -218,7 +218,7 @@ $unity_iap_store = :google_play
 
 def unity_iap_version
   case $unity_iap_store
-  when :google_play then '5.5.0'
+  when :google_play, :ios_v5 then '5.5.0'
   when :amazon_appstore_sdk then '5.0.4'
   else '4.12.2'
   end
@@ -234,6 +234,12 @@ end
 
 namespace :iap do
   task(:v4) { $unity_iap_store = :v4; announce_unity_iap }
+  # iOS builds stay on IAP 4 unless IOS_IAP=5, which reports StoreKit 2 purchases to Teak
+  # and needs Teak 4.3.18 or newer.
+  task :ios do
+    $unity_iap_store = ENV['IOS_IAP'].to_s == '5' ? :ios_v5 : :v4
+    announce_unity_iap
+  end
   # Gets build:android's amazon? arg. Re-enabled each run so every Android task in one
   # invocation picks its own store.
   task :android, [:amazon?] do |t, args|
@@ -805,7 +811,7 @@ namespace :ios do
     fastlane 'match', 'development' if ci?
   end
 
-  task build: %i[iap:v4 warnings_as_errors] do
+  task build: %i[iap:ios warnings_as_errors] do
     FileUtils.rm_f('teak-unity-cleanroom.ipa')
     FileUtils.rm_f('teak-unity-cleanroom.app.dSYM.zip')
 

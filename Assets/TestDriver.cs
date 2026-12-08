@@ -4,7 +4,7 @@
 // purchase through the Appstore SDK.
 #if USE_UNITY_IAP && !UNITY_PURCHASING_V5 && (UNITY_FACEBOOK || !UNITY_WEBGL)
 #define TEAK_IAP_V4
-#elif USE_UNITY_IAP && UNITY_PURCHASING_V5 && UNITY_ANDROID && !AMAZON
+#elif USE_UNITY_IAP && UNITY_PURCHASING_V5 && ((UNITY_ANDROID && !AMAZON) || UNITY_IOS)
 #define TEAK_IAP_V5
 #endif
 
@@ -58,6 +58,9 @@ public partial class TestDriver : MonoBehaviour
 #endif
 
     string testPurchaseSku = "io.teak.app.sku.dollar";
+    // The App Store Connect id for the same product. The dev app has its own, because the prod
+    // app already owns io.teak.app.sku.dollar.
+    string testPurchaseAppleSku => Application.identifier.EndsWith(".dev") ? "io.teak.app.unity.dev.dollar" : this.testPurchaseSku;
 
 #if TEAK_IAP_V4 || TEAK_IAP_V5
     // A purchase link that arrived before the product was fetched; started once it is.
@@ -695,7 +698,7 @@ public partial class TestDriver : MonoBehaviour
         builder.AddProduct(this.testPurchaseSku, ProductType.Consumable, new IDs {
             { this.testPurchaseSku, GooglePlay.Name },
             { this.testPurchaseSku, AmazonApps.Name },
-            { this.testPurchaseSku, AppleAppStore.Name }
+            { testPurchaseAppleSku, AppleAppStore.Name }
         });
 
         Debug.Log("[TestDriver] Initializing UnityPurchasing...");
@@ -794,7 +797,11 @@ public partial class TestDriver : MonoBehaviour
     }
 
     private async void SetupUnityIAPv5() {
+#if UNITY_IOS
+        Debug.Log("[TestDriver] Initializing Unity IAP v5 for: Apple App Store");
+#else
         Debug.Log("[TestDriver] Initializing Unity IAP v5 for: Google Play");
+#endif
         this.storeController = UnityIAPServices.StoreController();
 
         this.storeController.OnProductsFetched += (List<UnityEngine.Purchasing.Product> products) => {
@@ -815,6 +822,11 @@ public partial class TestDriver : MonoBehaviour
         };
         this.storeController.OnPurchaseConfirmed += (Order order) => {
             Debug.Log("[TestDriver-UnityIAP] OnPurchaseConfirmed");
+#if UNITY_IOS
+            string jws = order.Info.Apple?.jwsRepresentation;
+            Debug.Log("[TestDriver-UnityIAP] jwsRepresentation length=" + (jws == null ? "null" : jws.Length.ToString()));
+            Teak.Instance.ReportStoreKit2Transaction(jws);
+#endif
         };
         this.storeController.OnPurchaseFailed += (FailedOrder order) => {
             Debug.Log("[TestDriver-UnityIAP] OnPurchaseFailed: " + order.FailureReason + " " + order.Details);
@@ -832,7 +844,11 @@ public partial class TestDriver : MonoBehaviour
             await this.storeController.Connect();
             Debug.Log("[TestDriver-UnityIAP] OnInitialized");
             this.storeController.FetchProducts(new List<ProductDefinition> {
+#if UNITY_IOS
+                new ProductDefinition(this.testPurchaseSku, testPurchaseAppleSku, ProductType.Consumable)
+#else
                 new ProductDefinition(this.testPurchaseSku, ProductType.Consumable)
+#endif
             });
         } catch (Exception e) {
             Debug.Log("[TestDriver-UnityIAP] OnInitializeFailed: " + e.Message);
