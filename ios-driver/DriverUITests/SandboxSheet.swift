@@ -101,6 +101,36 @@ final class SandboxSheet: XCTestCase {
         return .closed(reason)
     }
 
+    /// script/ios-suite runs this when a purchase step fails. A sheet, prompt or alert left on screen
+    /// keeps the app inactive, and Unity on iOS doesn't run while inactive, so the app's own timeout
+    /// never fires. This clears them for up to 15s: OK on "all set", close on a sign-in prompt, Cancel
+    /// on the purchase sheet (which cancels the purchase).
+    func testClearPurchaseScreens() throws {
+        continueAfterFailure = true
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let end = Date().addingTimeInterval(15)
+        var cleared: [String] = []
+        repeat {
+            if dismissPurchaseComplete(waiting: 1) {
+                cleared.append("all-set alert")
+            } else if springboard.secureTextFields.firstMatch.exists ||
+                        texts(springboard).contains(where: { $0.contains("Sign in to Apple Account") }) {
+                if case .closed = close(springboard, "sandbox sign-in prompt left after a failed purchase step") {
+                    cleared.append("sign-in prompt")
+                }
+            } else if texts(springboard).contains("Sandbox") {
+                let cancel = springboard.buttons.matching(NSPredicate(format: "label IN[c] %@", ["cancel", "close"])).firstMatch
+                guard cancel.exists else { break }
+                cancel.tap()
+                cleared.append("purchase sheet")
+            } else if !cleared.isEmpty {
+                break
+            }
+            Thread.sleep(forTimeInterval: 1)
+        } while Date() < end
+        print("[driver] purchase screens cleared: \(cleared.isEmpty ? "none" : cleared.joined(separator: ", "))")
+    }
+
     /// Dismisses a purchase-complete alert left up by an earlier run.
     func testDismissPurchaseAlert() throws {
         continueAfterFailure = true

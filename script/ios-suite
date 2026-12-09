@@ -576,6 +576,7 @@ end
 DRIVER_TEST_SECONDS = 600
 one_shots = 0
 driver_lines = []
+driver_error = nil
 run_driver_test = lambda do |test, env|
   one_shots += 1
   name = "#{test.tr('/', '-')}-#{one_shots}"
@@ -588,6 +589,7 @@ run_driver_test = lambda do |test, env|
                                        '-resultBundlePath', File.join(out_dir, "#{name}.xcresult")],
                                       DRIVER_TEST_SECONDS)
   File.write(File.join(out_dir, "#{name}.log"), out)
+  driver_error = out[/error: -\[[^\]]+\] : (.+)$/, 1]
   purchase_one_shots << name if test.start_with?('SandboxSheet/') && !sandbox_password.empty?
   driver_lines = out.lines.grep(/\[driver\] /).map { |line| line[line.index('[driver] ')..] }
   driver_lines.each { |line| puts line }
@@ -775,9 +777,14 @@ handle_runner = lambda do |action, args, requested_at|
                                      'TEST_RUNNER_CLEANROOM_SANDBOX_ACCOUNT' => sandbox_account,
                                      'TEST_RUNNER_CLEANROOM_SANDBOX_PASSWORD' => sandbox_password)
     say "purchase sheet #{confirmed ? 'confirmed' : 'not confirmed, see the SandboxSheet log'}"
-    # When the driver closed a sign-in prompt, the app's test fails on the cancel. Say why in the results.
+    # Why the purchase step failed goes in the results: the driver's own note when it closed a sign-in
+    # prompt, or else XCTest's failure.
     note = driver_lines.filter_map { |line| line[/purchase sheet: note (.+)$/, 1] }.last
+    note ||= "purchase step failed: #{driver_error}" if !confirmed && driver_error
     suite.current.note = note if note && suite.current
+    # Anything the step left on screen keeps the app inactive, and an inactive Unity app on iOS doesn't
+    # run, so its own timeout would never end the test. Clear it, and the app's test ends by itself.
+    run_driver_test.call('SandboxSheet/testClearPurchaseScreens', {}) unless confirmed
     driver_wait, = start_driver.call
   when 'tap-link'
     mode, label = args.to_s.split(' ', 2)
