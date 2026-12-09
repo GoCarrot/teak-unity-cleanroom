@@ -592,7 +592,8 @@ handle_runner = lambda do |action, args|
     kill_app.call if mode == 'cold'
     destination.open_page(page_url)
     sleep 3
-    say "tap #{run_driver_test.call('testTapLink', 'TEST_RUNNER_CLEANROOM_TAP_LABEL' => label) ? 'done' : 'failed'}"
+    tapped = run_driver_test.call('testTapLink', 'TEST_RUNNER_CLEANROOM_TAP_LABEL' => label, 'TEST_RUNNER_CLEANROOM_TAP_MODE' => mode)
+    say "tap #{tapped ? 'done' : 'failed'}"
     if mode == 'cold'
       # A tap that didn't launch the app gets it launched here, so the test fails on what's missing
       # and the suite goes on.

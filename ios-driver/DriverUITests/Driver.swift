@@ -161,6 +161,12 @@ final class Driver: XCTestCase {
         if !opened {
             let labels = (safari.buttons.allElementsBoundByIndex + safari.links.allElementsBoundByIndex).prefix(25).map(\.label)
             log("tap: Safari shows \(labels)")
+            // script/ios-suite's warm tap: the app is running behind Safari. Bring it back, or Unity
+            // stays paused and the test waiting on the link can't even time out.
+            if ProcessInfo.processInfo.environment["CLEANROOM_TAP_MODE"] == "warm" {
+                target.activate()
+                log("tap: brought the app back, foreground \(target.state == .runningForeground)")
+            }
         }
     }
 
