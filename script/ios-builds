@@ -16,15 +16,15 @@ require 'time'
 
 ROOT = File.expand_path('..', __dir__)
 EDITORS_DIR = '/Applications/Unity/Hub/Editor'
-# Unity 6.3, 6.7 LTS and the 7 alpha the 4.3.18 test pass runs on.
-DEFAULT_UNITY = %w[6000.3.28f1 6000.7.0f1 7000.0.0a23].freeze
 LIFECYCLES = %w[scene legacy].freeze
+# Scene on Unity 6.3, 6.7 LTS and the 7 alpha. Legacy only on 6.3: on 6.7 and 7 a legacy build never
+# gets past startup.
+DEFAULT_VARIANTS = %w[6000.3.28f1:scene 6000.3.28f1:legacy 6000.7.0f1:scene 7000.0.0a23:scene].freeze
 
-options = { unity: DEFAULT_UNITY, lifecycle: LIFECYCLES, sdk: nil, out: nil }
+options = { variants: DEFAULT_VARIANTS, sdk: nil, out: nil }
 OptionParser.new do |o|
   o.banner = 'Usage: script/ios-builds [options]'
-  o.on('--unity LIST', Array, "Editor versions (default #{DEFAULT_UNITY.join(',')})") { |v| options[:unity] = v }
-  o.on('--lifecycle LIST', Array, "scene and/or legacy (default #{LIFECYCLES.join(',')})") { |v| options[:lifecycle] = v }
+  o.on('--variants LIST', Array, "unity:lifecycle pairs (default #{DEFAULT_VARIANTS.join(',')})") { |v| options[:variants] = v }
   o.on('--sdk VERSION', 'Teak SDK version to download, e.g. 4.3.18.beta1 (default: latest)') { |v| options[:sdk] = v }
   o.on('--out DIR', 'Where archives go (default build/ios-builds/<time>)') { |v| options[:out] = File.expand_path(v) }
 end.parse!
@@ -34,9 +34,14 @@ def fail_usage(message)
   exit 2
 end
 
-bad = options[:lifecycle] - LIFECYCLES
-fail_usage "unknown lifecycle #{bad.join(', ')}; expected #{LIFECYCLES.join(' or ')}" unless bad.empty?
-missing = options[:unity].reject { |v| File.executable?(File.join(EDITORS_DIR, v, 'Unity.app', 'Contents', 'MacOS', 'Unity')) }
+# Editor => its lifecycles, in the order given, so each editor sets up once.
+plan = {}
+options[:variants].each do |variant|
+  unity, lifecycle = variant.split(':', 2)
+  fail_usage "bad variant '#{variant}'; expected <unity>:<#{LIFECYCLES.join('|')}>" unless LIFECYCLES.include?(lifecycle)
+  (plan[unity] ||= []) << lifecycle unless plan[unity]&.include?(lifecycle)
+end
+missing = plan.keys.reject { |v| File.executable?(File.join(EDITORS_DIR, v, 'Unity.app', 'Contents', 'MacOS', 'Unity')) }
 fail_usage "Unity not installed: #{missing.join(', ')} (looked in #{EDITORS_DIR})" unless missing.empty?
 
 Dir.chdir(ROOT)
@@ -81,13 +86,13 @@ def restore_tracked_files
 end
 
 built = []
-options[:unity].each do |unity|
+plan.each do |unity, lifecycles|
   env = { 'UNITY_HOME' => File.join(EDITORS_DIR, unity) }
   env['FL_TEAK_SDK_VERSION'] = options[:sdk] if options[:sdk]
   begin
     rake(env, 'package:download', 'package:import', 'config:all', log: File.join(out_dir, "#{unity}-setup.log"))
     teak = File.read(File.join(ROOT, 'TEAK_VERSION')).strip
-    options[:lifecycle].each do |lifecycle|
+    lifecycles.each do |lifecycle|
       name = "#{unity}-#{lifecycle}"
       rake(env.merge('IOS_LIFECYCLE' => lifecycle), 'ios:build', 'ios:device_app', log: File.join(out_dir, "#{name}.log"))
       dest = File.join(out_dir, name)
