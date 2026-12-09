@@ -11,10 +11,13 @@ public partial class TestDriver {
     // Inside the 10s profile batch timer, so only a send made at backgrounding can land the value.
     const int KillAfterBackgroundSeconds = 4;
 
-    // Carrot's settings give /me/profile this retry ladder; each rung may be off by the ladder's jitter
-    // plus timer and log latency.
+    // Carrot's settings give /me/profile this retry ladder. Teak moves each retry by up to its jitter,
+    // 2.0s by default, and the app sees each send when Unity delivers the log event. That delivery runs
+    // late after the app has been in the background, as it is while the network comes back in Settings
+    // (0.9s once on an iPad), so the tolerance is the jitter plus a 1.5s delivery allowance. That still
+    // tells 2, 10 and 30 apart.
     static readonly double[] ProfileRetryLadder = { 2, 10, 30 };
-    const double RungTolerance = 2.5;
+    const double RungTolerance = 3.5;
     // The runner brings the network back when the app asks, once Teak has scheduled the last retry:
     // its 30s wait leaves room for the restore, which takes about 10s on an iPad. If the app never
     // asks, the runner restores it after this long, and the test fails.
