@@ -140,12 +140,18 @@ final class Driver: XCTestCase {
         log("tap: tapping \"\(label)\"")
         link.tap()
 
-        // A universal link opens the app with no prompt, but answer one if it shows.
+        // A universal link opens the app with no prompt. A custom scheme asks "Open in…?", which
+        // iOS 18 Safari shows as its own alert, not SpringBoard's.
         let bundleId = ProcessInfo.processInfo.environment["CLEANROOM_BUNDLE_ID"] ?? "io.teak.app.unity.dev"
         let target = XCUIApplication(bundleIdentifier: bundleId)
         let until = Date().addingTimeInterval(10)
         while target.state != .runningForeground && Date() < until {
             if let alert = visibleAlert(), tapAccept(alert) { break }
+            // Seen on an iPhone on iOS 18.7: Safari's buttons gain Cancel and Open. Whether they sit
+            // in an alert element isn't known, so fall back to Safari itself when both are there.
+            let inSafari = safari.alerts.firstMatch
+            if inSafari.exists, tapAccept(inSafari) { break }
+            if safari.buttons["Cancel"].exists, safari.buttons["Open"].exists, tapAccept(safari) { break }
             Thread.sleep(forTimeInterval: 0.5)
         }
 
