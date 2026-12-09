@@ -24,6 +24,7 @@ require 'optparse'
 require 'shellwords'
 require 'socket'
 require 'time'
+require_relative 'lib/deadline'
 require_relative 'lib/suite_log'
 
 ROOT = File.expand_path('..', __dir__)
@@ -139,11 +140,17 @@ class DeviceDestination < Destination
     end
   end
 
+  # The app's pids. devicectl fails now and then while its tunnel reconnects; that answers with the last
+  # list it got rather than ending the run.
   def pids(executable, scratch)
     json = "#{scratch}.procs.json"
-    run!('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json)
+    out, status = run('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json)
+    unless status.success?
+      warn "devicectl couldn't list processes, using the last list: #{out.lines.last&.strip}"
+      return @last_pids || []
+    end
     procs = JSON.parse(File.read(json)).dig('result', 'runningProcesses') || []
-    procs.select { |p| p['executable'].to_s.end_with?("/#{executable}") }.map { |p| p['processIdentifier'] }
+    @last_pids = procs.select { |p| p['executable'].to_s.end_with?("/#{executable}") }.map { |p| p['processIdentifier'] }
   ensure
     FileUtils.rm_f(json)
   end
@@ -464,16 +471,22 @@ start_driver = lambda do
   say "driver never reported ready, see #{File.join(out_dir, "#{name}.log")}" unless ready
   [wait, ready]
 end
-# One of the driver's other tests, run to the end. True when it passed.
+# One of the driver's other tests, run to the end. True when it passed. One that runs past
+# DRIVER_TEST_SECONDS (a device that stopped answering, a query stuck on SpringBoard) is stopped and
+# counts as failed, so it can't hold the run past its cap.
+DRIVER_TEST_SECONDS = 600
 one_shots = 0
 run_driver_test = lambda do |test, env|
   one_shots += 1
-  out, status = Open3.capture2e(driver_env.merge(env), 'xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
-                                '-destination', destination.xcodebuild_destination,
-                                "-only-testing:DriverUITests/Driver/#{test}", *destination.xcodebuild_extra)
+  out, status = capture_with_deadline(driver_env.merge(env),
+                                      ['xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
+                                       '-destination', destination.xcodebuild_destination,
+                                       "-only-testing:DriverUITests/Driver/#{test}", *destination.xcodebuild_extra],
+                                      DRIVER_TEST_SECONDS)
   File.write(File.join(out_dir, "#{test}-#{one_shots}.log"), out)
   out.lines.grep(/\[driver\] /).each { |line| puts line[line.index('[driver] ')..] }
-  status.success?
+  say "driver step #{test} timed out after #{DRIVER_TEST_SECONDS}s, stopped it" unless status
+  status&.success? || false
 end
 
 driver_wait, ready = start_driver.call
