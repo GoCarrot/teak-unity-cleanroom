@@ -9,29 +9,25 @@ using System.Collections.Generic;
 // player (see RunnerConfig), so the run's first claim is granted and every later one is already
 // claimed.
 public partial class TestDriver {
-    // On Teak SDK - Dev. The custom-scheme URL is the link's iOS path, from
+    // On Teak SDK - Dev. The page's custom-scheme URL is teak<app id>:/// plus the link's iOS path, from
     //   curl -H 'X-Teak-DeviceType: API' https://teak-dev.freechips.link/c204968324
     const string RewardedShortlink = "https://teak-dev.freechips.link/c204968324";
-    const string RewardedLinkQuery = "?teak_rewardlink_id=668279&teak_rewardlink_name=Rewarded+Test+Link&teak_channel_name=generic_link&teak_reward_id=2130742621130457088";
     const string RewardedLinkId = "668279";
     const string RewardedLinkRewardId = "2130742621130457088";
     const string RewardedLinkChannel = "generic_link";
     // In PlayerPrefs, not the test context: a cold tap is a new process.
     const string LinkRewardGrantedKey = "LinkRewardGranted";
 
-    static string RewardedSchemeLink {
-        get { return "teak" + Teak.AppId + ":///" + RewardedLinkQuery; }
-    }
-
     IEnumerable<Test> LinkTests() {
-        // Labels match the link text on safari-links/suite.html.
+        // Labels match the link text on safari-links/suite.html. Teak reports the shortlink as the
+        // launch link; a custom-scheme open has no shortlink, so its launch link is empty.
         yield return this.LinkTest("Rewarded Shortlink (cold)", "Rewarded Shortlink", RewardedShortlink, true);
         yield return this.LinkTest("Rewarded Shortlink (warm)", "Rewarded Shortlink", RewardedShortlink, false);
-        yield return this.LinkTest("Rewarded Custom Scheme (cold)", "Rewarded Custom Scheme", RewardedSchemeLink, true);
-        yield return this.LinkTest("Rewarded Custom Scheme (warm)", "Rewarded Custom Scheme", RewardedSchemeLink, false);
+        yield return this.LinkTest("Rewarded Custom Scheme (cold)", "Rewarded Custom Scheme", "", true);
+        yield return this.LinkTest("Rewarded Custom Scheme (warm)", "Rewarded Custom Scheme", "", false);
     }
 
-    Test LinkTest(string name, string label, string url, bool cold) {
+    Test LinkTest(string name, string label, string launchLink, bool cold) {
         string action = "tap-link " + (cold ? "cold " : "warm ") + label;
         TestBuilder builder = TestBuilder.Build(name, this);
         builder = cold ? builder.ResumeAfter(action) : builder.AskRunner(action);
@@ -56,7 +52,7 @@ public partial class TestDriver {
             .ExpectPostLaunchSummary((object obj, Action<Test.TestState> state) => {
                 TeakPostLaunchSummary summary = obj as TeakPostLaunchSummary;
                 UnityEngine.Debug.Log("[Test Driver] link summary " + summary);
-                state(url.Equals(summary.LaunchLink) && RewardedLinkRewardId.Equals(summary.RewardId) &&
+                state(launchLink.Equals(summary.LaunchLink ?? "") && RewardedLinkRewardId.Equals(summary.RewardId) &&
                       RewardedLinkId.Equals(summary.CreativeId) && RewardedLinkChannel.Equals(summary.ChannelName) ?
                       Test.TestState.Passed : Test.TestState.Failed);
             });
