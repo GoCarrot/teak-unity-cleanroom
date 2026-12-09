@@ -95,6 +95,25 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                     }),
 #endif
 
+#if UNITY_IOS
+                // The runner kills the app and launches it again. The test has to carry on in the new
+                // process with what it saved, and Teak has to identify the player again.
+                TestBuilder.Build("Resume After Kill", this)
+                    .ResumeAfter("kill-relaunch")
+                    .WhenStarted((Action<Test.TestState> state) => {
+                        this.testContext["resumeLaunch"] = LaunchId;
+                        state(Test.TestState.Passed);
+                    })
+                    .WhenResumed((Action<Test.TestState> state) => {
+                        string before = this.testContext.GetValueOrDefault("resumeLaunch") as string;
+                        Debug.Log("[Test Driver] resume: saved launch " + (before ?? "(missing)") + ", this launch " + LaunchId);
+                        state(before != null && before != LaunchId ? Test.TestState.Passed : Test.TestState.Failed);
+                    })
+                    .ExpectUserData((object obj, Action<Test.TestState> state) => {
+                        state(Test.TestState.Passed);
+                    }),
+#endif
+
                 // Re-identify the user, providing email. This was an NSNull crash
                 // in the 4.1.x family
                 TestBuilder.Build("Re-Identify User Providing Email", this)
@@ -670,6 +689,9 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
             };
         }
     }
+
+    // Different in every process, so a test can tell a relaunch from the same launch.
+    static readonly string LaunchId = Guid.NewGuid().ToString("N");
 
 #if !TEAK_NOT_AVAILABLE
     /// <summary>The payload of a users.json request.send log event, or null for any other event.</summary>

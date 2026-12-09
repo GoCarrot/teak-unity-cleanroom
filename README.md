@@ -150,6 +150,12 @@ Installs the build.
 
 A test that needs a link opened from outside the app logs `[Test Driver] external open <url>`; the runner opens it (`simctl openurl` on a simulator, `devicectl --payload-url` on a device) and the driver taps "Open in…?".
 
+The runner reads the suite's results from `Documents/test-driver.log` in the app's container (`devicectl device copy from` on a device, the container directory on a simulator), which the app writes alongside its console. That way it still reads them after a test has the app killed and relaunched from outside.
+
+A test that needs the runner to do something logs `[Test Driver] runner <action>` after saving its place. With `kill-relaunch` the runner kills the app (SIGKILL) and launches it again; the app logs `[Test Driver] resumed <test>` and carries on in that test, without running the ones before it again. The runner passes the actions it can do at launch (`TEAK_CLEANROOM_RUNNER`). A test whose action isn't among them, which includes every one when the app is run by hand, reports Skipped, and a Skipped test fails the run.
+
+Each run is a new player: the runner passes a run id (`TEAK_CLEANROOM_RUN_ID`), and the app adds it to its player id, so every reward in the run can be claimed.
+
 If the app dies before the suite finishes, the run stops, the test it died in is marked Crashed, and the crash report path and faulting frames are printed. The rest are marked Not run. If no report can be found, it prints the signal the app died from instead (from the device console, or the simulator's log). `CRASH_AT="<test name>"` makes a debug build crash just before that test, to check this works.
 
 A run also fails when the test names it read don't match the count the app logged (`outcome` `bad_test_list`): other output split or swallowed a line, and a test missing from the list can't fail. Run it again.
