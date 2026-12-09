@@ -515,6 +515,7 @@ until outcome
   outcome = if suite.complete? then :complete
             elsif options[:crash_at] && suite.started? && suite.entries.none? { |e| e.name == options[:crash_at] }
               :unknown_crash_at
+            elsif suite.restart_error then :restarted
             elsif Time.now >= deadline then :timeout
             elsif !app_wait.alive? then suite.entries.empty? ? :launch_failed : :exited
             elsif !driver_wait.alive? then :driver_exited
@@ -552,6 +553,7 @@ crashed = !crash.nil? || exit_reason.to_s.include?('SIG')
 interrupted = case outcome
               when :timeout then suite.interrupt('Timed out')
               when :driver_exited then suite.interrupt('No driver')
+              when :restarted then suite.interrupt('Failed')
               when :exited then suite.interrupt(crashed ? 'Crashed' : 'App exited')
               end
 outcome = :bad_test_list if outcome == :complete && suite.list_error
@@ -579,6 +581,8 @@ when :unknown_crash_at
   puts "--crash-at \"#{options[:crash_at]}\" isn't in this build's test list; stopped."
 when :timeout
   puts "Run hit the #{options[:timeout]}s cap during \"#{interrupted&.name}\"."
+when :restarted
+  puts "#{suite.restart_error} Stopped in \"#{interrupted&.name}\"."
 when :driver_exited
   puts "The driver stopped during \"#{interrupted&.name}\", see #{File.join(out_dir, 'driver.log')}."
 when :complete
