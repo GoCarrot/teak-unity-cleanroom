@@ -15,13 +15,16 @@ module SecretScan
   # Files over this aren't read; they come back in Result#unread so a caller can say so.
   MAX_BYTES = 256 * 1024 * 1024
 
-  Result = Struct.new(:hits, :unread, :read)
+  Result = Struct.new(:hits, :unread, :read) do
+    # Every file the check can't clear: one that holds the secret, or one too big to read.
+    def uncleared = hits + unread
+  end
 
   # Scans files under roots modified at or after since. hits are the paths whose bytes (decompressed
   # where they're zstd or gzip) contain secret as UTF-8 or UTF-16.
-  def scan(secret, roots, since:)
+  def scan(secret, roots, since:, max_bytes: MAX_BYTES)
     needles = forms(secret)
-    big, small = files(roots, since).partition { |_, size| size > MAX_BYTES }.map { |set| set.map(&:first) }
+    big, small = files(roots, since).partition { |_, size| size > max_bytes }.map { |set| set.map(&:first) }
     hits = small.select do |path|
       body = contents(path)
       needles.any? { |needle| body.include?(needle) }

@@ -62,4 +62,13 @@ class SecretScanTest < Minitest::Test
     write('plain', SECRET)
     assert_equal ['plain'], hits
   end
+
+  # A file the scan can't read can't be shown clean, so it counts against the check like a hit.
+  def test_a_file_too_big_to_read_is_not_cleared
+    write('big', 'x' * 64)
+    write('small', 'nothing here')
+    result = SecretScan.scan(SECRET, [@dir], since: @since, max_bytes: 32)
+    assert_equal %w[big], result.unread.map { |p| File.basename(p) }
+    assert_equal %w[big], result.uncleared.map { |p| File.basename(p) }
+  end
 end

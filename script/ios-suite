@@ -502,19 +502,22 @@ check_password = lambda do
     FileUtils.rm_rf([bundle, File.join(out_dir, "#{name}.log")])
   end
   FileUtils.rm_rf([File.join(driver_data, 'Logs'), File.join(driver_data, 'Build', 'Intermediates.noindex', 'XCBuildData')])
-  roots = [out_dir, driver_data, File.expand_path('~/Library/Logs'), File.expand_path('~/Library/Developer/Xcode'),
+  # build/DerivedData is where rake's app builds go: a backstop for a password rake should never have
+  # passed on.
+  roots = [out_dir, driver_data, File.join(ROOT, 'build', 'DerivedData'), File.expand_path('~/Library/Logs'),
+           File.expand_path('~/Library/Developer/Xcode'),
            *%w[DARWIN_USER_TEMP_DIR DARWIN_USER_CACHE_DIR].map { |v| `getconf #{v}`.strip }]
   found = SecretScan.scan(sandbox_password, roots, since: started_at)
-  password_files = found.hits
+  password_files = found.uncleared
   say "sandbox password check: removed #{purchase_one_shots.size} purchase result bundle(s) and the driver's " \
-      "build logs; #{found.read} files read, #{found.hits.size} with the password"
+      "build logs; #{found.read} files read, #{found.hits.size} with the password, #{found.unread.size} too big to read"
   found.hits.each { |path| puts "  PASSWORD LEFT IN #{path}" }
-  found.unread.each { |path| puts "  too big to read: #{path}" }
+  found.unread.each { |path| puts "  TOO BIG TO READ, so not cleared: #{path}" }
   password_files
 end
 at_exit do
   if !password_files && !check_password.call.empty?
-    puts 'The sandbox password is still on disk in the files above. Delete them.'
+    puts 'The sandbox password may still be on disk in the files above. Check and delete them.'
     exit 2
   end
 end
