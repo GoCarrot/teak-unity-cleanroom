@@ -295,4 +295,119 @@ final class SandboxSheet: XCTestCase {
         NSLog("SANDBOXSHEET found=%@ labels=%@", found ? "yes" : "no", labels().joined(separator: " | "))
         XCTAssertTrue(found, "no sandbox purchase sheet found")
     }
+
+    /// One-time device setup, not part of a suite run: signs the device in to the sandbox Apple
+    /// Account through Settings › Developer, so purchases get a sandbox sheet instead of a sign-in
+    /// prompt. script/ios-suite --sandbox-sign-in runs it. Passes when the Developer page shows the
+    /// account, including when it already did.
+    func testSignInSandboxAccount() throws {
+        let env = ProcessInfo.processInfo.environment
+        let account = env["CLEANROOM_SANDBOX_ACCOUNT"] ?? ""
+        let password = env["CLEANROOM_SANDBOX_PASSWORD"] ?? ""
+        guard !account.isEmpty, !password.isEmpty else {
+            XCTFail("sandbox sign-in needs the account and password from the runner")
+            return
+        }
+        // Printed labels never carry the account or the password.
+        func shown(_ labels: [String]) -> String {
+            labels.map { $0.replacingOccurrences(of: account, with: "<account>")
+                .replacingOccurrences(of: password, with: "<password>") }.joined(separator: " | ")
+        }
+        func attach(_ name: String) {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        // A store sign-in prompt left up by an earlier purchase isn't the sandbox one; close it first, so
+        // nothing is typed into it.
+        if springboard.secureTextFields.firstMatch.exists {
+            _ = close(springboard, "closing a sign-in prompt left up before the sandbox sign-in")
+        }
+        settings.terminate()
+        settings.activate()
+
+        let developer = settings.staticTexts["Developer"]
+        for _ in 0..<15 where !(developer.exists && developer.isHittable) {
+            let list = settings.collectionViews.firstMatch.exists ? settings.collectionViews.firstMatch : settings.tables.firstMatch
+            list.swipeUp()
+        }
+        guard developer.exists else {
+            attach("sandbox-sign-in-no-developer")
+            XCTFail("no Developer row in Settings: \(shown(texts(settings)))")
+            return
+        }
+        developer.tap()
+
+        let heading = settings.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'sandbox'")).firstMatch
+        for _ in 0..<15 where !(heading.exists && heading.isHittable) {
+            settings.swipeUp()
+        }
+        guard heading.waitForExistence(timeout: 10) else {
+            attach("sandbox-sign-in-no-section")
+            XCTFail("no sandbox account section on the Developer page: \(shown(texts(settings)))")
+            return
+        }
+        // Signed in, the section's row is a button labelled "Apple Account: <account>".
+        let signedIn = settings.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", account)).firstMatch
+        if signedIn.exists {
+            print("[driver] sandbox sign-in: already signed in")
+            return
+        }
+
+        let signIn = settings.descendants(matching: .any)
+            .matching(NSPredicate(format: "label ==[c] 'sign in' OR label ==[c] 'sign in to sandbox apple account'")).firstMatch
+        guard signIn.exists else {
+            attach("sandbox-sign-in-no-button")
+            XCTFail("no Sign In on the Developer page: \(shown(texts(settings)))")
+            return
+        }
+        signIn.tap()
+
+        // The prompt can ask for the account and password together, or the account first.
+        var typedAccount = false
+        var typedPassword = false
+        let submit = NSPredicate(format: "label ==[c] 'sign in' OR label ==[c] 'ok' OR label ==[c] 'continue' OR label ==[c] 'next'")
+        let end = Date().addingTimeInterval(90)
+        while Date() < end {
+            if signedIn.exists && !settings.secureTextFields.firstMatch.exists
+                && !springboard.secureTextFields.firstMatch.exists {
+                attach("sandbox-sign-in-done")
+                print("[driver] sandbox sign-in: signed in")
+                return
+            }
+            let app = springboard.textFields.firstMatch.exists || springboard.secureTextFields.firstMatch.exists ? springboard : settings
+            let field = app.textFields.firstMatch
+            let secure = app.secureTextFields.firstMatch
+            if !typedAccount && field.exists {
+                attach("sandbox-sign-in-prompt")
+                print("[driver] sandbox sign-in: prompt \(shown(texts(app)))")
+                field.tap()
+                field.typeText(account)
+                typedAccount = true
+                if !secure.exists, app.buttons.matching(submit).firstMatch.exists {
+                    app.buttons.matching(submit).firstMatch.tap()
+                }
+                continue
+            }
+            if typedAccount && !typedPassword && secure.exists {
+                secure.tap()
+                secure.typeText(password)
+                typedPassword = true
+                let button = app.buttons.matching(submit).firstMatch
+                if button.exists { button.tap() } else { secure.typeText("\n") }
+                continue
+            }
+            if typedPassword && secure.exists && texts(app).contains(where: { $0.localizedCaseInsensitiveContains("incorrect") }) {
+                attach("sandbox-sign-in-refused")
+                XCTFail("sandbox sign-in refused: \(shown(texts(app)))")
+                return
+            }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        attach("sandbox-sign-in-timeout")
+        XCTFail("sandbox sign-in didn't finish in 90s: \(shown(texts(settings, springboard)))")
+    }
 }

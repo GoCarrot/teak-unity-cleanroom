@@ -52,13 +52,17 @@ OptionParser.new do |o|
   o.on('--out DIR', 'Where logs and results go (default build/ios-suite/<time>)') { |v| options[:out] = File.expand_path(v) }
   o.on('--port PORT', Integer, "Device: port for the link page (default #{options[:port]})") { |v| options[:port] = v }
   o.on('--host HOST', 'Device: address it reaches this Mac at (default: its LAN address)') { |v| options[:host] = v }
+  o.on('--sandbox-sign-in',
+       'Device: one-time setup, signs the device in to the sandbox Apple Account in Settings, then stops ' \
+       '(no --app needed)') { options[:sandbox_sign_in] = true }
   o.on('--allow-provisioning-updates',
        'Device: let Xcode register the device and create profiles on the shared Apple team') do
     options[:allow_provisioning_updates] = true
   end
 end.parse!
 
-abort 'missing --app' unless options[:app] && File.directory?(options[:app])
+abort 'missing --app' unless options[:sandbox_sign_in] || (options[:app] && File.directory?(options[:app]))
+abort '--sandbox-sign-in needs --device' if options[:sandbox_sign_in] && !options[:device]
 abort 'pass exactly one of --device or --simulator' unless options[:device].nil? ^ options[:simulator].nil?
 
 # Where the app runs: install, launch with a console, and find crash reports.
@@ -451,10 +455,16 @@ end
 sandbox_account = ENV.delete('CLEANROOM_SANDBOX_ACCOUNT').to_s
 sandbox_password = ENV.delete('CLEANROOM_SANDBOX_PASSWORD').to_s
 
+if options[:sandbox_sign_in] && (sandbox_account.empty? || sandbox_password.empty?)
+  abort '--sandbox-sign-in needs CLEANROOM_SANDBOX_ACCOUNT and CLEANROOM_SANDBOX_PASSWORD'
+end
+
 app = options[:app]
-bundle_id = plist_value(app, 'CFBundleIdentifier') or abort "no CFBundleIdentifier in #{app}"
-executable = plist_value(app, 'CFBundleExecutable') or abort "no CFBundleExecutable in #{app}"
-app_name = plist_value(app, 'CFBundleDisplayName') || plist_value(app, 'CFBundleName')
+if app
+  bundle_id = plist_value(app, 'CFBundleIdentifier') or abort "no CFBundleIdentifier in #{app}"
+  executable = plist_value(app, 'CFBundleExecutable') or abort "no CFBundleExecutable in #{app}"
+  app_name = plist_value(app, 'CFBundleDisplayName') || plist_value(app, 'CFBundleName')
+end
 destination = Destination.for(options)
 started_at = Time.now
 out_dir = options[:out] || File.join(ROOT, 'build', 'ios-suite', started_at.strftime('%Y%m%d-%H%M%S'))
@@ -507,6 +517,26 @@ build_out, build_status = Open3.capture2e(*build_cmd)
 File.write(File.join(out_dir, 'driver-build.log'), build_out)
 abort "driver build failed, see #{File.join(out_dir, 'driver-build.log')}" unless build_status.success?
 xctestrun = Dir.glob(File.join(driver_data, 'Build', 'Products', '*.xctestrun')).max_by { |f| File.mtime(f) }
+
+# One-time setup: the driver signs the device in to the sandbox account in Settings. Its result bundle
+# and log are scrubbed and the run's files scanned on the way out, as after a purchase.
+if options[:sandbox_sign_in]
+  say 'signing the device in to the sandbox Apple Account'
+  name = 'SandboxSheet-testSignInSandboxAccount'
+  purchase_one_shots << name
+  env = { 'TEST_RUNNER_CLEANROOM_SANDBOX_ACCOUNT' => sandbox_account,
+          'TEST_RUNNER_CLEANROOM_SANDBOX_PASSWORD' => sandbox_password }
+  out, status = Open3.capture2e(env, 'xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
+                                '-destination', destination.xcodebuild_destination,
+                                '-only-testing:DriverUITests/SandboxSheet/testSignInSandboxAccount',
+                                *destination.xcodebuild_extra, '-resultBundlePath', File.join(out_dir, "#{name}.xcresult"))
+  File.write(File.join(out_dir, "#{name}.log"), out)
+  out.lines.grep(/\[driver\] /).each { |line| puts line[line.index('[driver] ')..] }
+  error = out[/error: -\[[^\]]+\] : (.+)$/, 1]
+  say status.success? ? 'signed in' : "sandbox sign-in failed: #{error || 'see the log'}"
+  exit 2 unless check_password.call.empty?
+  exit(status.success? ? 0 : 1)
+end
 
 say 'installing app'
 destination.reinstall(app, bundle_id)
