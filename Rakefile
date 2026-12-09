@@ -982,8 +982,9 @@ namespace :test do
              end
     crash_at = ENV['CRASH_AT'] ? ['--crash-at', ENV['CRASH_AT']] : []
     provisioning = ENV['ALLOW_PROVISIONING_UPDATES'] == '1' ? ['--allow-provisioning-updates'] : []
-    sh SANDBOX_ENV, File.join(PROJECT_PATH, 'script', 'ios-suite'), '--app', built_ios_app, *target, *crash_at, *provisioning,
-       verbose: false
+    upgrade = ENV['UPGRADE_FROM'] ? ['--upgrade-from', ENV['UPGRADE_FROM']] : []
+    sh SANDBOX_ENV, File.join(PROJECT_PATH, 'script', 'ios-suite'), '--app', built_ios_app, *target, *crash_at,
+       *provisioning, *upgrade, verbose: false
   end
 
   desc 'Run the suite unattended on the attached Android device (ANDROID_SERIAL=<serial> picks one)'
