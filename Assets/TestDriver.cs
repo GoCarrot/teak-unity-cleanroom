@@ -621,13 +621,19 @@ public partial class TestDriver : MonoBehaviour
         }
     }
 
-    private void ResetTests() {
-        Debug.Log("[Test Driver] Resetting tests...");
-        this.testList = this.MasterTestList.FindAll(e => !e.ExcludedPlatforms.Contains(Application.platform));
-        Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "[Test Driver] tests: {0}", this.testList.Count);
+    // The runner reads the suite's tests from these lines. header is "tests", or "tests after resume"
+    // when a relaunch, perhaps on an upgraded build, picks up mid-suite.
+    private void LogTestList(string header) {
+        Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "[Test Driver] {0}: {1}", header, this.testList.Count);
         foreach (Test test in this.testList) {
             Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "[Test Driver] test {0}", test.Name);
         }
+    }
+
+    private void ResetTests() {
+        Debug.Log("[Test Driver] Resetting tests...");
+        this.testList = this.MasterTestList.FindAll(e => !e.ExcludedPlatforms.Contains(Application.platform));
+        this.LogTestList("tests");
         this.testEnumerator = null;
         this.AdvanceTests();
         this.SetupUI();

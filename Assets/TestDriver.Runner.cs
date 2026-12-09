@@ -90,6 +90,8 @@ public partial class TestDriver {
             return false;
         }
 
+        // An upgraded build's list can have tests the first build's didn't, so the runner reads it again.
+        this.LogTestList("tests after resume");
         this.testEnumerator = this.testList.GetEnumerator();
         for (int i = 0; i <= index; i++) {
             this.testEnumerator.MoveNext();

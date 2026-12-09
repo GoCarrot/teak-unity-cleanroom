@@ -18,6 +18,8 @@ class SuiteLog
     @failed_by_runner = {}
     @announced = nil
     @current = nil
+    @before_resume = nil
+    @resume_error = nil
     @complete = false
   end
 
@@ -45,6 +47,14 @@ class SuiteLog
       @announced = Regexp.last_match(1).to_i
       @entries = []
       @current = nil
+    # The app logs its list again on every resume. After an upgrade it's another build's list, which
+    # can have tests the first build didn't (SK2 is only in IAP 5 builds). The results so far carry
+    # over when "resumed" arrives.
+    when /\[Test Driver\] tests after resume: (\d+)/
+      @before_resume = @entries
+      @announced = Regexp.last_match(1).to_i
+      @entries = []
+      @current = nil
     when /\[Test Driver\] test (.+)$/
       @entries << Entry.new(name: Regexp.last_match(1).strip, status: nil)
     when /\[Test Driver\] begin (.+)$/
@@ -54,6 +64,7 @@ class SuiteLog
     # After a kill the app comes back in the test that asked for it, not at the top of the list.
     when /\[Test Driver\] resumed (.+)$/
       name = Regexp.last_match(1).strip
+      carry_over(name) if @before_resume
       @current = @entries.find { |e| e.name == name && e.status == 'Running' }
     # Skipped counts as not passed: a test the runner couldn't drive didn't show anything.
     when /\[Test Driver\] result (.+): (Passed|Failed|Skipped)/
@@ -97,10 +108,25 @@ class SuiteLog
   # What's wrong with the test list, or nil. A name line lost or split by other output leaves its
   # test off the list, where a failure wouldn't show.
   def list_error
+    return @resume_error if @resume_error
     return if @announced == @entries.size
 
     count = @announced ? "announced #{@announced}" : 'logged no count'
     "Read #{@entries.size} test names, but the app #{count}. Run it again."
+  end
+
+  # Copies the results so far onto the list logged on resume, by position. Both lists have to be the
+  # same up to the resumed test, or a result could land on the wrong test.
+  def carry_over(resumed)
+    before = @before_resume
+    @before_resume = nil
+    at = before.index { |e| e.name == resumed && e.status == 'Running' }
+    same = at && @entries.size > at && (0..at).all? { |i| before[i].name == @entries[i].name }
+    unless same
+      @resume_error = "The test list the app logged on resume differs from the first one before \"#{resumed}\"."
+      return
+    end
+    (0..at).each { |i| @entries[i].status, @entries[i].note = before[i].status, before[i].note }
   end
 
   # Marks every test without a result Not run, then prints the table.
