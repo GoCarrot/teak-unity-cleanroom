@@ -8,6 +8,7 @@ require 'httparty'
 require 'terminal-notifier'
 require 'tmpdir'
 require 'fileutils'
+require_relative 'script/lib/unity_editors'
 CLEAN.include '**/.DS_Store'
 
 #
@@ -37,13 +38,11 @@ desc 'Build Unity package'
 task :default
 
 UNITY_COMPILERS = %i[gmsc smcs smcs mcs csc].freeze
-UNITY_EDITORS_DIR = '/Applications/Unity/Hub/Editor'.freeze
+UNITY_EDITORS_DIR = UnityEditors::DIR
 PROJECT_PATH = Rake.application.original_dir
 
-# Editor version pinned by ProjectSettings/ProjectVersion.txt.
 def pinned_unity_version
-  version_file = File.join(PROJECT_PATH, 'ProjectSettings', 'ProjectVersion.txt')
-  File.read(version_file)[/^m_EditorVersion:\s*(\S+)/, 1] if File.exist?(version_file)
+  UnityEditors.pinned(PROJECT_PATH)
 end
 
 UNITY_HOME = ENV.fetch('UNITY_HOME') do
@@ -133,7 +132,7 @@ end
 def require_unity!
   return if unity?
 
-  installed = Dir.glob("#{UNITY_EDITORS_DIR}/*").map { |dir| File.basename(dir) }
+  installed = UnityEditors.installed
   if UNITY_HOME.nil?
     abort "Can't read m_EditorVersion from ProjectSettings/ProjectVersion.txt in #{PROJECT_PATH}. " \
           "Set UNITY_HOME to an installed editor (installed: #{installed.join(', ')})."
