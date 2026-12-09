@@ -3,6 +3,22 @@ import XCTest
 /// The steps of a sandbox purchase that automation takes, one test each: screenshot the system
 /// sheet, tap Purchase on it, dismiss the "all set" alert.
 final class SandboxSheet: XCTestCase {
+    /// The labels of every static text in apps, read from one snapshot each. Listing the elements one by
+    /// one fails the test when the screen changes partway, as it does after Purchase; a snapshot that
+    /// can't be taken just reads as nothing, and the caller looks again.
+    private func texts(_ apps: XCUIApplication...) -> [String] {
+        apps.flatMap { app -> [String] in
+            guard let root = try? app.snapshot() else { return [] }
+            var found: [String] = []
+            var pending = [root]
+            while let node = pending.popLast() {
+                if node.elementType == .staticText { found.append(node.label) }
+                pending.append(contentsOf: node.children)
+            }
+            return found
+        }
+    }
+
     /// Taps OK on the "You're all set" purchase-complete alert, so the phone isn't left with it up.
     /// Returns whether it found and dismissed one.
     @discardableResult
@@ -10,7 +26,7 @@ final class SandboxSheet: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let end = Date().addingTimeInterval(seconds)
         repeat {
-            let up = springboard.staticTexts.allElementsBoundByIndex.contains { $0.label.contains("Your purchase was successful") }
+            let up = texts(springboard).contains { $0.contains("Your purchase was successful") }
             if up {
                 let ok = springboard.buttons["OK"].exists ? springboard.buttons["OK"] : springboard.alerts.buttons.firstMatch
                 if ok.exists {
@@ -36,7 +52,7 @@ final class SandboxSheet: XCTestCase {
     /// it closes the prompt and says why.
     private func answerSignInPrompt(_ springboard: XCUIApplication, account: String, password: String,
                                     answered: inout Bool) -> SignIn {
-        let shown = springboard.staticTexts.allElementsBoundByIndex.map(\.label)
+        let shown = texts(springboard)
         let field = springboard.secureTextFields.firstMatch
         guard field.exists || shown.contains(where: { $0.contains("Sign in to Apple Account") }) else { return .none }
         attachScreenshot("purchase-sign-in")
@@ -139,9 +155,7 @@ final class SandboxSheet: XCTestCase {
         let seconds = TimeInterval(env["CLEANROOM_SHEET_SECONDS"] ?? "") ?? 120
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let app = XCUIApplication(bundleIdentifier: env["CLEANROOM_BUNDLE_ID"] ?? "io.teak.app.unity.dev")
-        func labels() -> [String] {
-            (springboard.staticTexts.allElementsBoundByIndex + app.staticTexts.allElementsBoundByIndex).map(\.label)
-        }
+        func labels() -> [String] { texts(springboard, app) }
         func redacted(_ shown: [String]) -> String {
             shown.map { $0.replacingOccurrences(of: account, with: "<sandbox account>", options: .caseInsensitive) }
                 .joined(separator: " | ")
