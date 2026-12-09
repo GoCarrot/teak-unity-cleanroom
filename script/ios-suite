@@ -512,6 +512,7 @@ end
 # counts as failed, so it can't hold the run past its cap.
 DRIVER_TEST_SECONDS = 600
 one_shots = 0
+driver_lines = []
 run_driver_test = lambda do |test, env|
   one_shots += 1
   out, status = capture_with_deadline(driver_env.merge(env),
@@ -520,7 +521,8 @@ run_driver_test = lambda do |test, env|
                                        "-only-testing:DriverUITests/Driver/#{test}", *destination.xcodebuild_extra],
                                       DRIVER_TEST_SECONDS)
   File.write(File.join(out_dir, "#{test}-#{one_shots}.log"), out)
-  out.lines.grep(/\[driver\] /).each { |line| puts line[line.index('[driver] ')..] }
+  driver_lines = out.lines.grep(/\[driver\] /).map { |line| line[line.index('[driver] ')..] }
+  driver_lines.each { |line| puts line }
   say "driver step #{test} timed out after #{DRIVER_TEST_SECONDS}s, stopped it" unless status
   status&.success? || false
 end
@@ -637,6 +639,19 @@ kill_app = lambda do
   killed
 end
 
+# Brings the network back after the suite's offline test cut it.
+offline_until = nil
+restore_wifi = false
+restore_network = lambda do
+  next unless offline_until
+
+  offline_until = nil
+  stop(driver_wait)
+  restored = run_driver_test.call('testGoOnline', 'TEST_RUNNER_CLEANROOM_RESTORE_WIFI' => restore_wifi ? '1' : '0')
+  say restored ? 'network back' : 'airplane mode or Wi-Fi was not restored, check the device'
+  driver_wait, = start_driver.call
+end
+
 # Does what a test asked for. Runs on this thread, so the app's exit during a kill isn't read as a crash.
 handle_runner = lambda do |action, args|
   case action
@@ -654,13 +669,19 @@ handle_runner = lambda do |action, args|
     kill_app.call
     relaunch_by = Time.now + 120
   when 'offline'
-    # The driver can't take a signal on a device, so the window's length is fixed up front, and the
-    # driver brings the network back itself. The run log isn't read meanwhile; it catches up after.
+    # The network stays off until the app asks for it back (`runner online`), once Teak has scheduled
+    # the retry that has to land. If that ask never comes, it's restored after the seconds given, and
+    # the test fails on its own for the missing ask.
     seconds = args.to_i
-    say "airplane mode for #{seconds}s"
+    say "airplane mode until the app asks for the network back, or #{seconds}s"
     stop(driver_wait)
-    say "offline window #{run_driver_test.call('testOfflineWindow', 'TEST_RUNNER_CLEANROOM_OFFLINE_SECONDS' => seconds.to_s) ? 'done' : 'failed, check airplane mode on the device'}"
+    offline_ok = run_driver_test.call('testGoOffline', {})
+    restore_wifi = driver_lines.any? { |line| line.include?('turned Wi-Fi off') }
+    say 'airplane mode failed, check the device' unless offline_ok
+    offline_until = Time.now + seconds
     driver_wait, = start_driver.call
+  when 'online'
+    restore_network.call
   when 'tap-link'
     mode, label = args.to_s.split(' ', 2)
     say "tapping \"#{label}\" in Safari, #{mode}"
@@ -706,6 +727,10 @@ deadline = started_at + options[:timeout]
 outcome = nil
 until outcome
   drain_run_log.call
+  if offline_until && Time.now >= offline_until
+    say 'the app never asked for the network back, restoring it'
+    restore_network.call
+  end
   if relaunch_by
     if destination.app_running?(bundle_id, executable, run_log_copy)
       relaunch_by = nil

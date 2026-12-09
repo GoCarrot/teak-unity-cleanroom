@@ -15,9 +15,10 @@ public partial class TestDriver {
     // plus timer and log latency.
     static readonly double[] ProfileRetryLadder = { 2, 10, 30 };
     const double RungTolerance = 2.5;
-    // The cut has to outlast the second rung (about 22s after the set, with the 10s batch) and end
-    // before the third (about 52s), so the third send lands.
-    const int OfflineWindowSeconds = 40;
+    // The runner brings the network back when the app asks, once Teak has scheduled the last retry:
+    // its 30s wait leaves room for the restore, which takes about 10s on an iPad. If the app never
+    // asks, the runner restores it after this long, and the test fails.
+    const int OfflineFallbackSeconds = 120;
     const float WaitForOfflineSeconds = 120;
 
     IEnumerable<Test> SuiteRowTests() {
@@ -63,11 +64,12 @@ public partial class TestDriver {
             });
     }
 
-    // The runner cuts the network for OfflineWindowSeconds. Once the app sees it gone it sets a value;
-    // the /me/profile send then has to retry 2, 10 and 30s apart, and the last try lands it.
+    // The runner cuts the network. Once the app sees it gone it sets a value; the /me/profile send then
+    // has to retry 2, 10 and 30s apart. When the last retry is scheduled the app asks for the network
+    // back, and that try lands it.
     Test OfflineRetryTest() {
         return TestBuilder.Build("Offline Retry Ladder", this)
-            .AskRunner("offline " + OfflineWindowSeconds)
+            .AskRunner("offline " + OfflineFallbackSeconds)
             .Timeout(300)
             .WhenStarted((Action<Test.TestState> state) => {
                 this.StartCoroutine(this.OfflineRetry(state));
@@ -90,6 +92,8 @@ public partial class TestDriver {
         double value = UnityEngine.Random.Range(100000, 1000000);
         string requestId = null;
         List<KeyValuePair<string, float>> events = new List<KeyValuePair<string, float>>();
+        int retries = 0;
+        bool askedOnline = false;
         Action<Dictionary<string, object>> onLogEvent = (Dictionary<string, object> json) => {
             TeakLogEvent logEvent = new TeakLogEvent(json);
             if (logEvent.EventType == null || !logEvent.EventType.StartsWith("request.") || logEvent.EventData == null) {
@@ -108,6 +112,11 @@ public partial class TestDriver {
             if (id == requestId) {
                 events.Add(new KeyValuePair<string, float>(logEvent.EventType, UnityEngine.Time.realtimeSinceStartup));
                 UnityEngine.Debug.Log("[Test Driver] offline " + logEvent.EventType + " " + id);
+                // request.retry is logged when the retry is scheduled, before its wait.
+                if (logEvent.EventType == "request.retry" && ++retries == ProfileRetryLadder.Length) {
+                    askedOnline = true;
+                    UnityEngine.Debug.Log("[Test Driver] runner online");
+                }
             }
         };
         Teak.Instance.OnLogEvent += onLogEvent;
@@ -127,7 +136,18 @@ public partial class TestDriver {
         }
         Teak.Instance.OnLogEvent -= onLogEvent;
 
+        // Without the ask the runner restores the network on its own later; wait for it, so the tests
+        // after this one aren't run offline.
+        float online = UnityEngine.Time.realtimeSinceStartup + OfflineFallbackSeconds + 60;
+        while (UnityEngine.Application.internetReachability == UnityEngine.NetworkReachability.NotReachable &&
+               UnityEngine.Time.realtimeSinceStartup < online) {
+            yield return null;
+        }
+
         List<string> problems = this.RetryLadderProblems(events);
+        if (!askedOnline) {
+            problems.Insert(0, "no online cue: the app never saw retry " + ProfileRetryLadder.Length + " scheduled");
+        }
         object read = null;
         yield return this.ReadProfileNumber((object r) => { read = r; });
         if (!IsNumberEqualTo(read, value)) {
