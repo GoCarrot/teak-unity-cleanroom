@@ -94,7 +94,7 @@ class DeviceDestination < Destination
 
   # What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the
   # list at launch and skips a test whose action isn't on it.
-  def runner_actions = %w[kill-relaunch kill tap-link]
+  def runner_actions = %w[kill-relaunch kill tap-link offline]
 
   # Opens the link page in Safari, over whatever is in front. True when Safari opened it.
   def open_page(url)
@@ -217,7 +217,7 @@ class SimulatorDestination < Destination
 
   def label = "simulator #{udid}"
 
-  # Links are tapped in Safari on a device only.
+  # Links are tapped in Safari, and airplane mode set, on a device only.
   def runner_actions = %w[kill-relaunch kill]
 
   def app_running?(bundle_id, _executable, _scratch)
@@ -641,7 +641,11 @@ end
 handle_runner = lambda do |action, args|
   case action
   when 'kill-relaunch'
-    say 'killing the app and launching it again'
+    # An optional delay, counted from the request: a test that backgrounds the app asks for the kill
+    # some seconds after.
+    delay = args.to_f
+    say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
+    sleep delay
     kill_app.call
     app_wait, app_reader = launch_app.call
   when 'kill'
@@ -649,6 +653,14 @@ handle_runner = lambda do |action, args|
     say 'killing the app, the driver opens it from its notification'
     kill_app.call
     relaunch_by = Time.now + 120
+  when 'offline'
+    # The driver can't take a signal on a device, so the window's length is fixed up front, and the
+    # driver brings the network back itself. The run log isn't read meanwhile; it catches up after.
+    seconds = args.to_i
+    say "airplane mode for #{seconds}s"
+    stop(driver_wait)
+    say "offline window #{run_driver_test.call('testOfflineWindow', 'TEST_RUNNER_CLEANROOM_OFFLINE_SECONDS' => seconds.to_s) ? 'done' : 'failed, check airplane mode on the device'}"
+    driver_wait, = start_driver.call
   when 'tap-link'
     mode, label = args.to_s.split(' ', 2)
     say "tapping \"#{label}\" in Safari, #{mode}"
