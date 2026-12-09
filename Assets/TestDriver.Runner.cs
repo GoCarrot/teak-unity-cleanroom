@@ -56,10 +56,10 @@ public partial class TestDriver {
     private void HandOff(Test test) {
 #if !TEAK_NOT_AVAILABLE
         if (test.Relaunches) {
-            PlayerPrefs.SetString(RunnerConfig.ResumeNameKey, test.Name);
-            PlayerPrefs.SetInt(RunnerConfig.ResumeIndexKey, this.currentTestIndex);
-            PlayerPrefs.SetString(RunnerConfig.ResumeContextKey, Json.Serialize(this.testContext));
-            PlayerPrefs.Save();
+            RunnerConfig.Write(RunnerConfig.ResumeIndexKey, this.currentTestIndex.ToString());
+            RunnerConfig.Write(RunnerConfig.ResumeContextKey, Json.Serialize(this.testContext));
+            // Last, since its presence is what marks a resume.
+            RunnerConfig.Write(RunnerConfig.ResumeNameKey, test.Name);
         }
 #endif
         // The time goes with it, so a runner that reads the line late can still count a delay from here.
@@ -75,14 +75,16 @@ public partial class TestDriver {
         if (!RunnerConfig.Resuming) {
             return false;
         }
-        string name = PlayerPrefs.GetString(RunnerConfig.ResumeNameKey);
-        int index = PlayerPrefs.GetInt(RunnerConfig.ResumeIndexKey, -1);
-        string context = PlayerPrefs.GetString(RunnerConfig.ResumeContextKey, "{}");
+        string name = RunnerConfig.Read(RunnerConfig.ResumeNameKey);
+        int index;
+        if (!int.TryParse(RunnerConfig.Read(RunnerConfig.ResumeIndexKey), out index)) {
+            index = -1;
+        }
+        string context = RunnerConfig.Read(RunnerConfig.ResumeContextKey) ?? "{}";
         // Cleared now, so a crash in the resumed test can't resume it again.
-        PlayerPrefs.DeleteKey(RunnerConfig.ResumeNameKey);
-        PlayerPrefs.DeleteKey(RunnerConfig.ResumeIndexKey);
-        PlayerPrefs.DeleteKey(RunnerConfig.ResumeContextKey);
-        PlayerPrefs.Save();
+        RunnerConfig.Delete(RunnerConfig.ResumeNameKey);
+        RunnerConfig.Delete(RunnerConfig.ResumeIndexKey);
+        RunnerConfig.Delete(RunnerConfig.ResumeContextKey);
 
         this.testList = this.MasterTestList.FindAll(e => !e.ExcludedPlatforms.Contains(Application.platform));
         if (index < 0 || index >= this.testList.Count || this.testList[index].Name != name) {
