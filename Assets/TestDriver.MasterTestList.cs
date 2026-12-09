@@ -694,6 +694,7 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
 #if UNITY_IOS && !UNITY_EDITOR && !TEAK_NOT_AVAILABLE
             // After the attribute tests, which read and write the same profile number.
             tests.InsertRange(tests.FindIndex(t => t.Name == "Profile Sequence Increments") + 1, this.SuiteRowTests());
+            tests.InsertRange(tests.FindIndex(t => t.Name == "Trigger SDK Exception (Sentry breadcrumbs)"), this.PurchaseTests());
 #endif
             return tests;
         }

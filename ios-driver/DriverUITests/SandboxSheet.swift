@@ -63,6 +63,54 @@ final class SandboxSheet: XCTestCase {
         }
     }
 
+    /// script/ios-suite runs this when a suite test asks for "purchase-sheet": the app starts a purchase,
+    /// and this waits for its sheet. It taps Purchase only on a sheet that shows the "Sandbox" title,
+    /// "You will not be charged" and the sandbox account (CLEANROOM_SANDBOX_ACCOUNT), with a screenshot
+    /// taken first; anything less fails without a tap. Then it dismisses the "all set" alert. The
+    /// account never goes in the log: it's replaced wherever a label carries it.
+    func testConfirmPurchaseSheet() throws {
+        continueAfterFailure = true
+        let env = ProcessInfo.processInfo.environment
+        let account = env["CLEANROOM_SANDBOX_ACCOUNT"] ?? ""
+        guard !account.isEmpty else { return XCTFail("no CLEANROOM_SANDBOX_ACCOUNT") }
+        let seconds = TimeInterval(env["CLEANROOM_SHEET_SECONDS"] ?? "") ?? 120
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let app = XCUIApplication(bundleIdentifier: env["CLEANROOM_BUNDLE_ID"] ?? "io.teak.app.unity.dev")
+        func labels() -> [String] {
+            (springboard.staticTexts.allElementsBoundByIndex + app.staticTexts.allElementsBoundByIndex).map(\.label)
+        }
+        func redacted(_ shown: [String]) -> String {
+            shown.map { $0.replacingOccurrences(of: account, with: "<sandbox account>", options: .caseInsensitive) }
+                .joined(separator: " | ")
+        }
+
+        print("[driver] purchase sheet: waiting up to \(Int(seconds))s")
+        let deadline = Date().addingTimeInterval(seconds)
+        var shown: [String] = []
+        var isSheet = false
+        while Date() < deadline {
+            shown = labels()
+            isSheet = shown.contains("Sandbox") && shown.contains { $0.contains("You will not be charged") }
+            if isSheet { break }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        attachScreenshot("purchase-sheet")
+        let onAccount = shown.contains { $0.range(of: account, options: .caseInsensitive) != nil }
+        print("[driver] purchase sheet: sandbox \(isSheet ? "yes" : "no"), account shown \(onAccount ? "yes" : "no")")
+        guard isSheet, onAccount else {
+            print("[driver] purchase sheet: not tapping, labels \(redacted(shown))")
+            return XCTFail(isSheet ? "the sheet doesn't show the sandbox account" : "no sandbox purchase sheet in \(Int(seconds))s")
+        }
+        let button = springboard.buttons["Purchase"]
+        guard button.exists else { return XCTFail("no Purchase button") }
+        print("[driver] purchase sheet: tap Purchase")
+        button.tap()
+        let dismissed = dismissPurchaseComplete(waiting: 60)
+        attachScreenshot("purchase-after")
+        print("[driver] purchase sheet: all-set alert \(dismissed ? "dismissed" : "never shown")")
+        XCTAssertTrue(dismissed, "no purchase-complete alert after Purchase")
+    }
+
     /// Waits for the purchase sheet (the "Sandbox" title and the no-charge text) and attaches a
     /// screenshot and the accessibility hierarchy. Unless CLEANROOM_NO_TAP=1, it first allows
     /// notifications and taps the app's Test Purchase button.

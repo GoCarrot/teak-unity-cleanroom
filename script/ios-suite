@@ -423,6 +423,11 @@ def follow_run_log(destination, bundle_id, scratch, lines)
   end
 end
 
+# Purchases need the sandbox account, so the driver can check the sheet is on it. It's read from the
+# environment and never printed, and taken out of it before any child process starts: xcodebuild keeps
+# the environment it's run with in its build data.
+sandbox_account = ENV.delete('CLEANROOM_SANDBOX_ACCOUNT').to_s
+
 app = options[:app]
 bundle_id = plist_value(app, 'CFBundleIdentifier') or abort "no CFBundleIdentifier in #{app}"
 executable = plist_value(app, 'CFBundleExecutable') or abort "no CFBundleExecutable in #{app}"
@@ -507,9 +512,9 @@ start_driver = lambda do
   say "driver never reported ready, see #{File.join(out_dir, "#{name}.log")}" unless ready
   [wait, ready]
 end
-# One of the driver's other tests, run to the end. True when it passed. One that runs past
-# DRIVER_TEST_SECONDS (a device that stopped answering, a query stuck on SpringBoard) is stopped and
-# counts as failed, so it can't hold the run past its cap.
+# One of the driver's other tests ("Class/method"), run to the end. True when it passed. One that runs
+# past DRIVER_TEST_SECONDS (a device that stopped answering, a query stuck on SpringBoard) is stopped
+# and counts as failed, so it can't hold the run past its cap.
 DRIVER_TEST_SECONDS = 600
 one_shots = 0
 driver_lines = []
@@ -518,9 +523,9 @@ run_driver_test = lambda do |test, env|
   out, status = capture_with_deadline(driver_env.merge(env),
                                       ['xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
                                        '-destination', destination.xcodebuild_destination,
-                                       "-only-testing:DriverUITests/Driver/#{test}", *destination.xcodebuild_extra],
+                                       "-only-testing:DriverUITests/#{test}", *destination.xcodebuild_extra],
                                       DRIVER_TEST_SECONDS)
-  File.write(File.join(out_dir, "#{test}-#{one_shots}.log"), out)
+  File.write(File.join(out_dir, "#{test.tr('/', '-')}-#{one_shots}.log"), out)
   driver_lines = out.lines.grep(/\[driver\] /).map { |line| line[line.index('[driver] ')..] }
   driver_lines.each { |line| puts line }
   say "driver step #{test} timed out after #{DRIVER_TEST_SECONDS}s, stopped it" unless status
@@ -554,10 +559,12 @@ app_pid = nil
 # The run id makes the run's player new (the app adds it to its player id), so every reward in the run
 # can be claimed.
 run_id = started_at.strftime('%Y%m%d%H%M%S')
-app_env = { 'TEAK_CLEANROOM_RUNNER' => destination.runner_actions.join(','), 'TEAK_CLEANROOM_RUN_ID' => run_id }
+runner_actions = destination.runner_actions.dup
+runner_actions << 'purchase-sheet' if options[:device] && !sandbox_account.empty?
+app_env = { 'TEAK_CLEANROOM_RUNNER' => runner_actions.join(','), 'TEAK_CLEANROOM_RUN_ID' => run_id }
 app_env[CRASH_AT_ENV] = options[:crash_at] if options[:crash_at]
 launch_cmd, launch_env = destination.launch_command(bundle_id, app_env)
-say "run #{run_id}, runner actions #{destination.runner_actions.join(', ')}"
+say "run #{run_id}, runner actions #{runner_actions.join(', ')}"
 launches = 0
 app_log = nil
 on_console_line = lambda do |line|
@@ -651,7 +658,7 @@ restore_network = lambda do
 
   offline_until = nil
   stop(driver_wait)
-  restored = run_driver_test.call('testGoOnline', 'TEST_RUNNER_CLEANROOM_RESTORE_WIFI' => restore_wifi ? '1' : '0')
+  restored = run_driver_test.call('Driver/testGoOnline', 'TEST_RUNNER_CLEANROOM_RESTORE_WIFI' => restore_wifi ? '1' : '0')
   say restored ? 'network back' : 'airplane mode or Wi-Fi was not restored, check the device'
   driver_wait, = start_driver.call
 end
@@ -688,13 +695,20 @@ handle_runner = lambda do |action, args, requested_at|
     seconds = args.to_i
     say "airplane mode until the app asks for the network back, or #{seconds}s"
     stop(driver_wait)
-    offline_ok = run_driver_test.call('testGoOffline', {})
+    offline_ok = run_driver_test.call('Driver/testGoOffline', {})
     restore_wifi = driver_lines.any? { |line| line.include?('turned Wi-Fi off') }
     say 'airplane mode failed, check the device' unless offline_ok
     offline_until = Time.now + seconds
     driver_wait, = start_driver.call
   when 'online'
     restore_network.call
+  when 'purchase-sheet'
+    # The sheet stays up until it's answered, so it doesn't matter whether the app or the driver is first.
+    say 'confirming the sandbox purchase sheet'
+    stop(driver_wait)
+    confirmed = run_driver_test.call('SandboxSheet/testConfirmPurchaseSheet', 'TEST_RUNNER_CLEANROOM_SANDBOX_ACCOUNT' => sandbox_account)
+    say "purchase sheet #{confirmed ? 'confirmed' : 'not confirmed, see the SandboxSheet log'}"
+    driver_wait, = start_driver.call
   when 'tap-link'
     mode, label = args.to_s.split(' ', 2)
     say "tapping \"#{label}\" in Safari, #{mode}"
@@ -705,7 +719,7 @@ handle_runner = lambda do |action, args, requested_at|
       suite.fail_current("couldn't open the link page in Safari")
     end
     sleep 3
-    tapped = run_driver_test.call('testTapLink', 'TEST_RUNNER_CLEANROOM_TAP_LABEL' => label, 'TEST_RUNNER_CLEANROOM_TAP_MODE' => mode)
+    tapped = run_driver_test.call('Driver/testTapLink', 'TEST_RUNNER_CLEANROOM_TAP_LABEL' => label, 'TEST_RUNNER_CLEANROOM_TAP_MODE' => mode)
     say "tap #{tapped ? 'done' : 'failed'}"
     if mode == 'cold'
       # A tap that didn't launch the app gets it launched here, so the test fails on what's missing
