@@ -24,6 +24,67 @@ final class SandboxSheet: XCTestCase {
         return false
     }
 
+    private enum SignIn {
+        case none, answered
+        /// Closed without signing in, which cancels the purchase; the reason goes in the results.
+        case closed(String)
+    }
+
+    /// The store asks for the sandbox account's password when the device isn't signed in to it, and
+    /// from time to time after Purchase. When the prompt says [Environment: Sandbox] and names the
+    /// account, this types the password and signs in, once. Otherwise, or when the prompt comes back,
+    /// it closes the prompt and says why.
+    private func answerSignInPrompt(_ springboard: XCUIApplication, account: String, password: String,
+                                    answered: inout Bool) -> SignIn {
+        let shown = springboard.staticTexts.allElementsBoundByIndex.map(\.label)
+        let field = springboard.secureTextFields.firstMatch
+        guard field.exists || shown.contains(where: { $0.contains("Sign in to Apple Account") }) else { return .none }
+        attachScreenshot("purchase-sign-in")
+        let sandbox = shown.contains { $0.contains("[Environment: Sandbox]") }
+        let named = shown.contains { $0.range(of: account, options: .caseInsensitive) != nil }
+        let reason: String?
+        if password.isEmpty {
+            reason = "sandbox sign-in required: no sandbox password from the runner"
+        } else if answered {
+            // Says why: a wrong password, or a locked account, reads differently here.
+            let text = shown.map { $0.replacingOccurrences(of: account, with: "<sandbox account>", options: .caseInsensitive) }
+            print("[driver] purchase sheet: prompt after the password says \(text.joined(separator: " | "))")
+            reason = "sandbox sign-in failed: the prompt came back after the password"
+        } else if !sandbox || !named || !field.exists {
+            reason = "sandbox sign-in prompt not answered: sandbox \(sandbox ? "yes" : "no"), account shown " +
+                "\(named ? "yes" : "no"), password field \(field.exists ? "yes" : "no")"
+        } else {
+            reason = nil
+        }
+        if let reason { return close(springboard, reason) }
+        answered = true
+        // Typed text can land in this test's result bundle, in an activity title. ios-suite deletes the
+        // bundle after the run and then checks no copy of the password is left.
+        field.tap()
+        field.typeText(password)
+        guard let signIn = ["Sign In", "OK", "Continue"].map({ springboard.buttons[$0] }).first(where: \.exists) else {
+            return close(springboard, "sandbox sign-in failed: no Sign In button")
+        }
+        print("[driver] purchase sheet: typed the sandbox password, tap \(signIn.label)")
+        signIn.tap()
+        // Until it's gone, the prompt would read as asking again.
+        _ = field.waitForNonExistence(timeout: 15)
+        return .answered
+    }
+
+    private func close(_ springboard: XCUIApplication, _ reason: String) -> SignIn {
+        print("[driver] purchase sheet: note \(reason)")
+        // The sign-in sheet's close button is "close", in lower case.
+        let labels = ["close", "cancel"]
+        let close = springboard.buttons.matching(NSPredicate(format: "label IN[c] %@", labels)).firstMatch
+        if close.exists {
+            close.tap()
+        } else {
+            print("[driver] purchase sheet: no Close on the sign-in prompt, buttons \(springboard.buttons.allElementsBoundByIndex.map(\.label))")
+        }
+        return .closed(reason)
+    }
+
     /// Dismisses a purchase-complete alert left up by an earlier run.
     func testDismissPurchaseAlert() throws {
         continueAfterFailure = true
@@ -73,6 +134,8 @@ final class SandboxSheet: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         let account = env["CLEANROOM_SANDBOX_ACCOUNT"] ?? ""
         guard !account.isEmpty else { return XCTFail("no CLEANROOM_SANDBOX_ACCOUNT") }
+        let password = env["CLEANROOM_SANDBOX_PASSWORD"] ?? ""
+        var answered = false
         let seconds = TimeInterval(env["CLEANROOM_SHEET_SECONDS"] ?? "") ?? 120
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let app = XCUIApplication(bundleIdentifier: env["CLEANROOM_BUNDLE_ID"] ?? "io.teak.app.unity.dev")
@@ -89,6 +152,9 @@ final class SandboxSheet: XCTestCase {
         var shown: [String] = []
         var isSheet = false
         while Date() < deadline {
+            // A device that isn't signed in to the sandbox account asks before showing any sheet.
+            if case .closed(let reason) = answerSignInPrompt(springboard, account: account, password: password,
+                                                             answered: &answered) { return XCTFail(reason) }
             shown = labels()
             isSheet = shown.contains("Sandbox") && shown.contains { $0.contains("You will not be charged") }
             if isSheet { break }
@@ -105,7 +171,14 @@ final class SandboxSheet: XCTestCase {
         guard button.exists else { return XCTFail("no Purchase button") }
         print("[driver] purchase sheet: tap Purchase")
         button.tap()
-        let dismissed = dismissPurchaseComplete(waiting: 60)
+        // Either the "all set" alert or, when the sandbox account's sign-in has lapsed, a password prompt.
+        let end = Date().addingTimeInterval(90)
+        var dismissed = false
+        repeat {
+            if case .closed(let reason) = answerSignInPrompt(springboard, account: account, password: password,
+                                                             answered: &answered) { return XCTFail(reason) }
+            dismissed = dismissPurchaseComplete(waiting: 1)
+        } while !dismissed && Date() < end
         attachScreenshot("purchase-after")
         print("[driver] purchase sheet: all-set alert \(dismissed ? "dismissed" : "never shown")")
         XCTAssertTrue(dismissed, "no purchase-complete alert after Purchase")

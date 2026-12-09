@@ -15,7 +15,8 @@
 #   script/ios-suite --app path/to/App.app --simulator <udid|booted>
 #
 # Exit status: 0 all passed, 1 a test failed, 2 the run didn't finish (crash, exit, timeout), the
-# test list read doesn't match the app's count, or --crash-at was given and the crash never happened.
+# test list read doesn't match the app's count, --crash-at was given and the crash never happened, or
+# the sandbox password turned up in a file the run wrote.
 
 require 'fileutils'
 require 'json'
@@ -24,7 +25,9 @@ require 'optparse'
 require 'shellwords'
 require 'socket'
 require 'time'
+require 'tmpdir'
 require_relative 'lib/deadline'
+require_relative 'lib/secret_scan'
 require_relative 'lib/suite_log'
 
 ROOT = File.expand_path('..', __dir__)
@@ -354,6 +357,24 @@ def say(message)
   $stdout.flush
 end
 
+# Copies the screenshots out of a result bundle into dir, so they outlive it.
+def keep_screenshots(bundle, dir)
+  return unless File.directory?(bundle)
+
+  Dir.mktmpdir('attachments') do |tmp|
+    _, status = Open3.capture2e('xcrun', 'xcresulttool', 'export', 'attachments', '--path', bundle, '--output-path', tmp)
+    next unless status.success? && File.exist?(File.join(tmp, 'manifest.json'))
+
+    JSON.parse(File.read(File.join(tmp, 'manifest.json'))).flat_map { |test| test['attachments'] || [] }.each do |a|
+      next unless a['exportedFileName'].to_s.end_with?('.png')
+
+      FileUtils.mkdir_p(dir)
+      name = a['suggestedHumanReadableName'].to_s.sub(/_\d+_[0-9A-F-]+\.png\z/, '.png')
+      FileUtils.cp(File.join(tmp, a['exportedFileName']), File.join(dir, name))
+    end
+  end
+end
+
 def plist_value(app, key)
   out, status = Open3.capture2('plutil', '-extract', key, 'raw', '-o', '-', File.join(app, 'Info.plist'))
   status.success? ? out.strip : nil
@@ -423,10 +444,12 @@ def follow_run_log(destination, bundle_id, scratch, lines)
   end
 end
 
-# Purchases need the sandbox account, so the driver can check the sheet is on it. It's read from the
-# environment and never printed, and taken out of it before any child process starts: xcodebuild keeps
-# the environment it's run with in its build data.
+# Purchases need the sandbox account, so the driver can check the sheet is on it. The password is
+# for the store's sign-in prompt, which comes back from time to time; without it, a prompt fails the
+# purchase. Both are read from the environment and never printed, and taken out of it before any
+# child process starts: xcodebuild keeps the environment it's run with in its build data.
 sandbox_account = ENV.delete('CLEANROOM_SANDBOX_ACCOUNT').to_s
+sandbox_password = ENV.delete('CLEANROOM_SANDBOX_PASSWORD').to_s
 
 app = options[:app]
 bundle_id = plist_value(app, 'CFBundleIdentifier') or abort "no CFBundleIdentifier in #{app}"
@@ -442,6 +465,40 @@ say "crash requested before \"#{options[:crash_at]}\"" if options[:crash_at]
 
 # Driver
 driver_data = File.join(ROOT, 'build', 'DriverDerivedData')
+
+# The driver types the sandbox password into the store's sign-in prompt, and typed text can land in
+# that test's result bundle and log, and in the driver's DerivedData. After a run with a password those
+# are deleted, once the screenshots are copied out of the bundle. Then no file the run changed may hold
+# the password or its first 12 characters: if one does, the run fails and names it. This also runs at
+# exit, after the driver is stopped, so a run that ends early is cleaned up too.
+purchase_one_shots = []
+password_files = nil
+check_password = lambda do
+  next [] if sandbox_password.empty?
+  next password_files if password_files
+
+  purchase_one_shots.each do |name|
+    bundle = File.join(out_dir, "#{name}.xcresult")
+    keep_screenshots(bundle, File.join(out_dir, "#{name}-screenshots"))
+    FileUtils.rm_rf([bundle, File.join(out_dir, "#{name}.log")])
+  end
+  FileUtils.rm_rf([File.join(driver_data, 'Logs'), File.join(driver_data, 'Build', 'Intermediates.noindex', 'XCBuildData')])
+  roots = [out_dir, driver_data, File.expand_path('~/Library/Logs'), File.expand_path('~/Library/Developer/Xcode'),
+           *%w[DARWIN_USER_TEMP_DIR DARWIN_USER_CACHE_DIR].map { |v| `getconf #{v}`.strip }]
+  found = SecretScan.scan(sandbox_password, roots, since: started_at)
+  password_files = found.hits
+  say "sandbox password check: removed #{purchase_one_shots.size} purchase result bundle(s) and the driver's " \
+      "build logs; #{found.read} files read, #{found.hits.size} with the password"
+  found.hits.each { |path| puts "  PASSWORD LEFT IN #{path}" }
+  found.unread.each { |path| puts "  too big to read: #{path}" }
+  password_files
+end
+at_exit do
+  if !password_files && !check_password.call.empty?
+    puts 'The sandbox password is still on disk in the files above. Delete them.'
+    exit 2
+  end
+end
 say 'building driver'
 build_cmd = ['xcodebuild', 'build-for-testing', '-project', DRIVER_PROJECT, '-scheme', 'Driver',
              '-destination', destination.xcodebuild_destination, '-derivedDataPath', driver_data,
@@ -512,20 +569,26 @@ start_driver = lambda do
   say "driver never reported ready, see #{File.join(out_dir, "#{name}.log")}" unless ready
   [wait, ready]
 end
-# One of the driver's other tests ("Class/method"), run to the end. True when it passed. One that runs
-# past DRIVER_TEST_SECONDS (a device that stopped answering, a query stuck on SpringBoard) is stopped
-# and counts as failed, so it can't hold the run past its cap.
+# One of the driver's other tests ("Class/method"), run to the end. True when it passed. Its
+# [driver] lines are left in driver_lines. One that runs past DRIVER_TEST_SECONDS (a device that
+# stopped answering, a query stuck on SpringBoard) is stopped and counts as failed, so it can't hold
+# the run past its cap.
 DRIVER_TEST_SECONDS = 600
 one_shots = 0
 driver_lines = []
 run_driver_test = lambda do |test, env|
   one_shots += 1
+  name = "#{test.tr('/', '-')}-#{one_shots}"
+  # The result bundle goes in the run's directory, with its screenshots, rather than wherever
+  # xcodebuild would put it, so the sandbox password scan below knows where to look.
   out, status = capture_with_deadline(driver_env.merge(env),
                                       ['xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
                                        '-destination', destination.xcodebuild_destination,
-                                       "-only-testing:DriverUITests/#{test}", *destination.xcodebuild_extra],
+                                       "-only-testing:DriverUITests/#{test}", *destination.xcodebuild_extra,
+                                       '-resultBundlePath', File.join(out_dir, "#{name}.xcresult")],
                                       DRIVER_TEST_SECONDS)
-  File.write(File.join(out_dir, "#{test.tr('/', '-')}-#{one_shots}.log"), out)
+  File.write(File.join(out_dir, "#{name}.log"), out)
+  purchase_one_shots << name if test.start_with?('SandboxSheet/') && !sandbox_password.empty?
   driver_lines = out.lines.grep(/\[driver\] /).map { |line| line[line.index('[driver] ')..] }
   driver_lines.each { |line| puts line }
   say "driver step #{test} timed out after #{DRIVER_TEST_SECONDS}s, stopped it" unless status
@@ -706,8 +769,15 @@ handle_runner = lambda do |action, args, requested_at|
     # The sheet stays up until it's answered, so it doesn't matter whether the app or the driver is first.
     say 'confirming the sandbox purchase sheet'
     stop(driver_wait)
-    confirmed = run_driver_test.call('SandboxSheet/testConfirmPurchaseSheet', 'TEST_RUNNER_CLEANROOM_SANDBOX_ACCOUNT' => sandbox_account)
+    # The password goes in the driver's environment, which xcodebuild keeps in the result bundle; that
+    # bundle is deleted after the run (see check_password).
+    confirmed = run_driver_test.call('SandboxSheet/testConfirmPurchaseSheet',
+                                     'TEST_RUNNER_CLEANROOM_SANDBOX_ACCOUNT' => sandbox_account,
+                                     'TEST_RUNNER_CLEANROOM_SANDBOX_PASSWORD' => sandbox_password)
     say "purchase sheet #{confirmed ? 'confirmed' : 'not confirmed, see the SandboxSheet log'}"
+    # When the driver closed a sign-in prompt, the app's test fails on the cancel. Say why in the results.
+    note = driver_lines.filter_map { |line| line[/purchase sheet: note (.+)$/, 1] }.last
+    suite.current.note = note if note && suite.current
     driver_wait, = start_driver.call
   when 'tap-link'
     mode, label = args.to_s.split(' ', 2)
@@ -855,11 +925,15 @@ when :complete
 end
 say "logs: #{out_dir}"
 
+password_files = check_password.call
+
 File.write(File.join(out_dir, 'results.json'), JSON.pretty_generate(
   destination: destination.label, bundle_id: bundle_id, outcome: outcome, crash_report: crash&.path,
-  exit_reason: exit_reason, crash_log_error: crash_log_error, tests: suite.entries.map(&:to_h)
+  exit_reason: exit_reason, crash_log_error: crash_log_error, password_files: password_files,
+  tests: suite.entries.map(&:to_h)
 ))
 
+exit 2 unless password_files.empty?
 exit 2 unless outcome == :complete
 exit 2 if options[:crash_at]
 exit 1 if suite.entries.any? { |e| e.status != 'Passed' }

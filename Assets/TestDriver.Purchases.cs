@@ -30,6 +30,10 @@ public partial class TestDriver {
                 // the request it sends carries no JWS, which is how it differs from an SK2 report.
                 if ("transaction.purchased".Equals(logEvent.EventType)) {
                     this.testContext["sk1Seen"] = true;
+                } else if ("transaction.canceled".Equals(logEvent.EventType)) {
+                    // The driver cancels a sign-in prompt it can't answer.
+                    this.FailCurrentTest("the purchase was canceled");
+                    return;
                 }
                 state(this.PurchaseReplied(logEvent, false) ? Test.TestState.Passed : Test.TestState.Pending);
             })
@@ -46,6 +50,7 @@ public partial class TestDriver {
                     this.FailCurrentTest("Unity IAP hasn't fetched " + this.testPurchaseSku);
                     return;
                 }
+                this.testContext["sk2Started"] = true;
                 state(Test.TestState.Passed);
             })
             .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
@@ -58,6 +63,13 @@ public partial class TestDriver {
                 state(this.testContext.ContainsKey("sk2Reported") ? Test.TestState.Passed : Test.TestState.Failed);
             });
 #endif
+    }
+
+    // From Unity IAP's OnPurchaseFailed: a canceled or failed purchase ends the SK2 test now.
+    void OnTestPurchaseFailed(string reason) {
+        if (this.testContext.ContainsKey("sk2Started")) {
+            this.FailCurrentTest("Unity IAP purchase failed: " + reason);
+        }
     }
 
     // True on the reply to this test's /me/purchase: the send for the test product, with a JWS for an
