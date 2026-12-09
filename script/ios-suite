@@ -22,6 +22,7 @@ require 'json'
 require 'open3'
 require 'optparse'
 require 'shellwords'
+require 'socket'
 require 'time'
 require_relative 'lib/suite_log'
 
@@ -29,11 +30,10 @@ ROOT = File.expand_path('..', __dir__)
 DRIVER_PROJECT = File.join(ROOT, 'ios-driver', 'CleanroomDriver.xcodeproj')
 CRASH_AT_ENV = 'TEAK_CLEANROOM_CRASH_AT'
 RUN_LOG = 'test-driver.log'
-# What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the list
-# at launch and skips a test whose action isn't on it.
-RUNNER_ACTIONS = %w[kill-relaunch].freeze
+PAGE_DIR = File.join(ROOT, 'safari-links')
+SAFARI = 'com.apple.mobilesafari'
 
-options = { timeout: 2400, crash_at: nil, out: nil, allow_provisioning_updates: false, stop_hold: 60 }
+options = { timeout: 2400, crash_at: nil, out: nil, allow_provisioning_updates: false, stop_hold: 60, port: 8405 }
 OptionParser.new do |o|
   o.banner = 'Usage: script/ios-suite --app App.app (--device UDID | --simulator UDID|booted) [options]'
   o.on('--app PATH', 'Built .app to install') { |v| options[:app] = File.expand_path(v) }
@@ -46,6 +46,8 @@ OptionParser.new do |o|
        "(default #{options[:stop_hold]}, 0 turns the hold off). Keep it under 120: Teak starts a new " \
        'session after that, and never sends the resume') { |v| options[:stop_hold] = v }
   o.on('--out DIR', 'Where logs and results go (default build/ios-suite/<time>)') { |v| options[:out] = File.expand_path(v) }
+  o.on('--port PORT', Integer, "Device: port for the link page (default #{options[:port]})") { |v| options[:port] = v }
+  o.on('--host HOST', 'Device: address it reaches this Mac at (default: its LAN address)') { |v| options[:host] = v }
   o.on('--allow-provisioning-updates',
        'Device: let Xcode register the device and create profiles on the shared Apple team') do
     options[:allow_provisioning_updates] = true
@@ -88,6 +90,19 @@ class DeviceDestination < Destination
   def label = "device #{udid}"
   def xcodebuild_destination = "id=#{udid}"
 
+  # What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the
+  # list at launch and skips a test whose action isn't on it.
+  def runner_actions = %w[kill-relaunch tap-link]
+
+  # Opens the link page in Safari, over whatever is in front.
+  def open_page(url)
+    run!('xcrun', 'devicectl', 'device', 'process', 'launch', '--device', udid, '--terminate-existing', '--payload-url', url, SAFARI)
+  end
+
+  def app_running?(_bundle_id, executable, scratch)
+    !pids(executable, scratch).empty?
+  end
+
   # Off by default: it writes to the shared Apple team (registers the device, creates profiles).
   def xcodebuild_extra
     @allow_provisioning_updates ? %w[-allowProvisioningUpdates -allowProvisioningDeviceRegistration] : []
@@ -119,15 +134,18 @@ class DeviceDestination < Destination
 
   # SIGKILL, as a force quit would: the app gets no chance to save or send anything.
   def kill_app(_bundle_id, executable, scratch)
+    pids(executable, scratch).each do |pid|
+      run('xcrun', 'devicectl', 'device', 'process', 'terminate', '--device', udid, '--pid', pid.to_s, '--kill')
+    end
+  end
+
+  def pids(executable, scratch)
     json = "#{scratch}.procs.json"
     run!('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json)
     procs = JSON.parse(File.read(json)).dig('result', 'runningProcesses') || []
-    procs.select { |p| p['executable'].to_s.end_with?("/#{executable}") }.each do |p|
-      run('xcrun', 'devicectl', 'device', 'process', 'terminate', '--device', udid,
-          '--pid', p['processIdentifier'].to_s, '--kill')
-    end
+    procs.select { |p| p['executable'].to_s.end_with?("/#{executable}") }.map { |p| p['processIdentifier'] }
   ensure
-    FileUtils.rm_f(json) if json
+    FileUtils.rm_f(json)
   end
 
   # devicectl's console ends with "App terminated due to signal N." when the app dies by a signal.
@@ -157,6 +175,13 @@ class SimulatorDestination < Destination
   end
 
   def label = "simulator #{udid}"
+
+  # Links are tapped in Safari on a device only.
+  def runner_actions = %w[kill-relaunch]
+
+  def app_running?(bundle_id, _executable, _scratch)
+    pid(bundle_id).positive?
+  end
 
   def xcodebuild_destination
     sim = udid == 'booted' ? booted_udid : udid
@@ -200,11 +225,17 @@ class SimulatorDestination < Destination
 
   # Simulator apps are processes on this Mac, so SIGKILL goes straight to the pid launchd lists.
   def kill_app(bundle_id, _executable, _scratch)
-    out, = run('xcrun', 'simctl', 'spawn', udid, 'launchctl', 'list')
-    pid = out.lines.find { |l| l.include?("UIKitApplication:#{bundle_id}[") }&.split&.first.to_i
-    Process.kill('KILL', pid) if pid.positive?
+    app_pid = pid(bundle_id)
+    Process.kill('KILL', app_pid) if app_pid.positive?
   rescue Errno::ESRCH
     nil
+  end
+
+  # 0 when it isn't running.
+  def pid(bundle_id)
+    out, = run('xcrun', 'simctl', 'spawn', udid, 'launchctl', 'list')
+    line = out.lines.find { |l| l.include?("UIKitApplication:#{bundle_id}[") }
+    line.to_s.split.first.to_i
   end
 
   # How the app's process ended, from the simulator's own log, for when no crash report gets written.
@@ -399,27 +430,63 @@ if stop_hold
   driver_env['TEST_RUNNER_CLEANROOM_STOP_HOLD_PATH'] = stop_hold_path
   driver_env['TEST_RUNNER_CLEANROOM_STOP_HOLD_SECONDS'] = options[:stop_hold].to_s
 end
-driver_ready = Queue.new
-driver_cmd = ['xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
-              '-destination', destination.xcodebuild_destination, '-only-testing:DriverUITests/Driver/testDrive',
-              '-resultBundlePath', File.join(out_dir, 'driver.xcresult')]
-driver_wait, = spawn_streaming(driver_cmd, driver_env, File.join(out_dir, 'driver.log')) do |line|
-  next unless line.include?('[driver] ')
-
-  puts line[line.index('[driver] ')..]
-  driver_ready << true if line.include?('[driver] ready')
-end
-
-children = [driver_wait]
+children = []
 at_exit { children.each { |child| stop(child) } }
 %w[INT TERM].each { |signal| trap(signal) { exit 130 } }
 
-ready_deadline = Time.now + 300
-ready = false
-until ready || !driver_wait.alive? || Time.now > ready_deadline
-  ready = driver_ready.pop(timeout: 1)
+# Starts testDrive and waits for it to say it's ready. A test that needs another driver test (a tap in
+# Safari) stops it and starts it again after: two UI test runners can't share a device. Each start gets
+# its own driver.log, driver-2.log, ...
+drives = 0
+start_driver = lambda do
+  drives += 1
+  name = drives == 1 ? 'driver' : "driver-#{drives}"
+  ready_queue = Queue.new
+  cmd = ['xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
+         '-destination', destination.xcodebuild_destination, '-only-testing:DriverUITests/Driver/testDrive',
+         '-resultBundlePath', File.join(out_dir, "#{name}.xcresult")]
+  wait, = spawn_streaming(cmd, driver_env, File.join(out_dir, "#{name}.log")) do |line|
+    next unless line.include?('[driver] ')
+
+    puts line[line.index('[driver] ')..]
+    ready_queue << true if line.include?('[driver] ready')
+  end
+  children << wait
+  ready_deadline = Time.now + 300
+  ready = false
+  ready = ready_queue.pop(timeout: 1) until ready || !wait.alive? || Time.now > ready_deadline
+  say "driver never reported ready, see #{File.join(out_dir, "#{name}.log")}" unless ready
+  [wait, ready]
 end
+# One of the driver's other tests, run to the end. True when it passed.
+one_shots = 0
+run_driver_test = lambda do |test, env|
+  one_shots += 1
+  out, status = Open3.capture2e(driver_env.merge(env), 'xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
+                                '-destination', destination.xcodebuild_destination,
+                                "-only-testing:DriverUITests/Driver/#{test}", *destination.xcodebuild_extra)
+  File.write(File.join(out_dir, "#{test}-#{one_shots}.log"), out)
+  out.lines.grep(/\[driver\] /).each { |line| puts line[line.index('[driver] ')..] }
+  status.success?
+end
+
+driver_wait, ready = start_driver.call
 abort "driver never reported ready, see #{File.join(out_dir, 'driver.log')}" unless ready
+
+# The page a link test taps in Safari, served from this Mac (device only).
+page_url = nil
+if destination.runner_actions.include?('tap-link')
+  abort 'the link page server needs the webrick gem (gem install webrick)' unless system('ruby', '-e', 'require "webrick"', out: File::NULL, err: File::NULL)
+  host = options[:host] || Socket.ip_address_list.find { |a| a.ipv4_private? && !a.ipv4_loopback? }&.ip_address
+  abort 'no LAN address for the link page, pass --host' unless host
+  page_url = "http://#{host}:#{options[:port]}/suite.html"
+  server_wait, = spawn_streaming(['ruby', '-run', '-e', 'httpd', PAGE_DIR, '-p', options[:port].to_s, '-b', '0.0.0.0'], {},
+                                 File.join(out_dir, 'server.log'))
+  children << server_wait
+  reached = 20.times.any? { system('curl', '-sf', '-o', '/dev/null', page_url) || (sleep(0.5) && false) }
+  abort "the link page isn't reachable at #{page_url}, see #{File.join(out_dir, 'server.log')}" unless reached
+  say "link page #{page_url}"
+end
 
 # App
 suite = SuiteLog.new
@@ -427,10 +494,10 @@ app_pid = nil
 # The run id makes the run's player new (the app adds it to its player id), so every reward in the run
 # can be claimed.
 run_id = started_at.strftime('%Y%m%d%H%M%S')
-app_env = { 'TEAK_CLEANROOM_RUNNER' => RUNNER_ACTIONS.join(','), 'TEAK_CLEANROOM_RUN_ID' => run_id }
+app_env = { 'TEAK_CLEANROOM_RUNNER' => destination.runner_actions.join(','), 'TEAK_CLEANROOM_RUN_ID' => run_id }
 app_env[CRASH_AT_ENV] = options[:crash_at] if options[:crash_at]
 launch_cmd, launch_env = destination.launch_command(bundle_id, app_env)
-say "run #{run_id}, runner actions #{RUNNER_ACTIONS.join(', ')}"
+say "run #{run_id}, runner actions #{destination.runner_actions.join(', ')}"
 launches = 0
 app_log = nil
 on_console_line = lambda do |line|
@@ -478,16 +545,57 @@ run_log_copy = File.join(out_dir, RUN_LOG)
 follow_run_log(destination, bundle_id, run_log_copy, run_log_lines)
 app_wait, app_reader = launch_app.call
 
-# Does what a test asked for. Runs on this thread, so the app's exit during a kill isn't read as a crash.
-handle_runner = lambda do |action|
-  case action
-  when 'kill-relaunch'
-    say 'killing the app and launching it again'
-    destination.kill_app(bundle_id, executable, run_log_copy)
+# After a cold tap the app was launched from outside, with no console to watch, so whether it's still
+# running is asked of the device, every 10s at most.
+running_checked_at = Time.at(0)
+running = true
+app_alive = lambda do
+  return app_wait.alive? if app_wait
+
+  if Time.now - running_checked_at > 10
+    running = destination.app_running?(bundle_id, executable, run_log_copy)
+    running_checked_at = Time.now
+  end
+  running
+end
+
+kill_app = lambda do
+  destination.kill_app(bundle_id, executable, run_log_copy)
+  if app_wait
     app_wait.join(15)
     stop(app_wait)
     app_reader.join(5)
+  end
+  app_wait = nil
+end
+
+# Does what a test asked for. Runs on this thread, so the app's exit during a kill isn't read as a crash.
+handle_runner = lambda do |action, args|
+  case action
+  when 'kill-relaunch'
+    say 'killing the app and launching it again'
+    kill_app.call
     app_wait, app_reader = launch_app.call
+  when 'tap-link'
+    mode, label = args.to_s.split(' ', 2)
+    say "tapping \"#{label}\" in Safari, #{mode}"
+    stop(driver_wait)
+    kill_app.call if mode == 'cold'
+    destination.open_page(page_url)
+    sleep 3
+    say "tap #{run_driver_test.call('testTapLink', 'TEST_RUNNER_CLEANROOM_TAP_LABEL' => label) ? 'done' : 'failed'}"
+    if mode == 'cold'
+      # A tap that didn't launch the app gets it launched here, so the test fails on what's missing
+      # and the suite goes on.
+      came_up = 15.times.any? { destination.app_running?(bundle_id, executable, run_log_copy) || (sleep(2) && false) }
+      unless came_up
+        say 'the tap never launched the app, launching it'
+        app_wait, app_reader = launch_app.call
+      end
+      running = true
+      running_checked_at = Time.now
+    end
+    driver_wait, = start_driver.call
   else
     say "no runner action \"#{action}\", the test will time out"
   end
@@ -502,7 +610,7 @@ handle_run_log_line = lambda do |line|
     destination.open_url(url, bundle_id)
   end
   puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|resumed|result|suite complete|crashing|runner)/
-  handle_runner.call(Regexp.last_match(1)) if acting && line =~ /\[Test Driver\] runner (\S+)/
+  handle_runner.call(Regexp.last_match(1), Regexp.last_match(2)) if acting && line =~ /\[Test Driver\] runner (\S+)(?: (.+))?$/
 end
 drain_run_log = lambda do
   handle_run_log_line.call(run_log_lines.pop) until run_log_lines.empty?
@@ -517,7 +625,7 @@ until outcome
               :unknown_crash_at
             elsif suite.restart_error then :restarted
             elsif Time.now >= deadline then :timeout
-            elsif !app_wait.alive? then suite.entries.empty? ? :launch_failed : :exited
+            elsif !app_alive.call then suite.entries.empty? ? :launch_failed : :exited
             elsif !driver_wait.alive? then :driver_exited
             end
   sleep 1 unless outcome
