@@ -6,17 +6,17 @@
 //
 //   [Test Driver] sk1 purchase <state> <product> <transaction id or error>
 
-@interface TeakCleanroomSK1Purchase : NSObject <SKProductsRequestDelegate, SKPaymentTransactionObserver>
+@interface TeakCleanroomSK1Buyer : NSObject <SKProductsRequestDelegate, SKPaymentTransactionObserver>
 @property (strong, nonatomic) SKProductsRequest* request;
 @end
 
-static TeakCleanroomSK1Purchase* purchase;
+static TeakCleanroomSK1Buyer* buyer;
 
 static void LogPurchase(NSString* state, NSString* product, NSString* detail) {
   NSLog(@"[Test Driver] sk1 purchase %@ %@ %@", state, product, detail ?: @"");
 }
 
-@implementation TeakCleanroomSK1Purchase
+@implementation TeakCleanroomSK1Buyer
 
 - (void)start:(NSString*)productId {
   [[SKPaymentQueue defaultQueue] addTransactionObserver:self];
@@ -60,8 +60,8 @@ static void LogPurchase(NSString* state, NSString* product, NSString* detail) {
 @end
 
 void TeakCleanroomSK1Purchase(const char* productId) {
-  if (purchase == nil) {
-    purchase = [[TeakCleanroomSK1Purchase alloc] init];
+  if (buyer == nil) {
+    buyer = [[TeakCleanroomSK1Buyer alloc] init];
   }
-  [purchase start:[NSString stringWithUTF8String:productId]];
+  [buyer start:[NSString stringWithUTF8String:productId]];
 }
