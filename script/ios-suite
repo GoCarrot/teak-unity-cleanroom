@@ -94,7 +94,7 @@ class DeviceDestination < Destination
 
   # What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the
   # list at launch and skips a test whose action isn't on it.
-  def runner_actions = %w[kill-relaunch tap-link]
+  def runner_actions = %w[kill-relaunch kill tap-link]
 
   # Opens the link page in Safari, over whatever is in front. True when Safari opened it.
   def open_page(url)
@@ -218,7 +218,7 @@ class SimulatorDestination < Destination
   def label = "simulator #{udid}"
 
   # Links are tapped in Safari on a device only.
-  def runner_actions = %w[kill-relaunch]
+  def runner_actions = %w[kill-relaunch kill]
 
   def app_running?(bundle_id, _executable, _scratch)
     pid(bundle_id).positive?
@@ -607,8 +607,11 @@ app_wait, app_reader = launch_app.call
 # running is asked of the device, every 10s at most.
 running_checked_at = Time.at(0)
 running = true
+# After a bare kill, how long the app may stay down before something (a notification tap) launches it.
+relaunch_by = nil
 app_alive = lambda do
   return app_wait.alive? if app_wait
+  return true if relaunch_by && Time.now < relaunch_by
 
   if Time.now - running_checked_at > 10
     running = destination.app_running?(bundle_id, executable, run_log_copy)
@@ -637,6 +640,11 @@ handle_runner = lambda do |action, args|
     say 'killing the app and launching it again'
     kill_app.call
     app_wait, app_reader = launch_app.call
+  when 'kill'
+    # Something the driver does next launches it: it taps a notification the test scheduled.
+    say 'killing the app, the driver opens it from its notification'
+    kill_app.call
+    relaunch_by = Time.now + 120
   when 'tap-link'
     mode, label = args.to_s.split(' ', 2)
     say "tapping \"#{label}\" in Safari, #{mode}"
@@ -682,6 +690,17 @@ deadline = started_at + options[:timeout]
 outcome = nil
 until outcome
   drain_run_log.call
+  if relaunch_by
+    if destination.app_running?(bundle_id, executable, run_log_copy)
+      relaunch_by = nil
+      running = true
+      running_checked_at = Time.now
+    elsif Time.now >= relaunch_by
+      say 'nothing launched the app after the kill, launching it'
+      relaunch_by = nil
+      app_wait, app_reader = launch_app.call
+    end
+  end
   outcome = if suite.complete? then :complete
             elsif options[:crash_at] && suite.started? && suite.entries.none? { |e| e.name == options[:crash_at] }
               :unknown_crash_at

@@ -689,6 +689,7 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
             };
 #if UNITY_IOS && !TEAK_NOT_AVAILABLE
             tests.InsertRange(tests.FindIndex(t => t.Name == "Resume After Kill") + 1, this.LinkTests());
+            tests.InsertRange(tests.FindIndex(t => t.Name == "Notification with Emoji") + 1, this.NotificationRewardTests());
 #endif
             return tests;
         }
