@@ -65,6 +65,17 @@ class SuiteLog
     end
   end
 
+  # [action, args, requested_at] for a "[Test Driver] runner <action> [args] at=<epoch ms>" line, or nil.
+  # The app's time comes off the end first, so it never reads as an action's args.
+  def self.runner_request(line)
+    request = line[/\[Test Driver\] runner (.+)$/, 1]
+    return nil unless request
+
+    at = request.slice!(/ at=(\d+)\z/) && Regexp.last_match(1)
+    action, args = request.split(' ', 2)
+    [action, args, at && Time.at(at.to_i / 1000.0)]
+  end
+
   # Fails the test that's running, whatever the app reports for it: the runner saw it go wrong.
   def fail_current(note)
     return unless @current

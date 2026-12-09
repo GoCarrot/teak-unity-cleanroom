@@ -667,7 +667,8 @@ handle_runner = lambda do |action, args, requested_at|
       say "killing the app late, #{format('%.1f', late)}s after the request, and launching it again"
     else
       say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
-      sleep [delay - late, 0].max
+      # Never longer than the delay: a device clock ahead of this Mac's would otherwise push the kill late.
+      sleep [[delay - late, delay].min, 0].max
     end
     kill_app.call
     app_wait, app_reader = launch_app.call
@@ -725,10 +726,8 @@ handle_run_log_line = lambda do |line|
     say "couldn't open #{url}" unless destination.open_url(url, bundle_id)
   end
   puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|resumed|result|suite complete|crashing|runner)/
-  if acting && line =~ /\[Test Driver\] runner (\S+)(?: (.*?))?(?: at=(\d+))?$/
-    at = Regexp.last_match(3)
-    handle_runner.call(Regexp.last_match(1), Regexp.last_match(2), at && Time.at(at.to_i / 1000.0))
-  end
+  request = acting && SuiteLog.runner_request(line)
+  handle_runner.call(*request) if request
 end
 drain_run_log = lambda do
   handle_run_log_line.call(run_log_lines.pop) until run_log_lines.empty?

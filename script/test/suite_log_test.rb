@@ -47,4 +47,15 @@ class SuiteLogTest < Minitest::Test
     assert_equal [%w[Background Failed], %w[Logout Passed]], statuses(log)
     assert_equal 'the kill landed 12.0s after the request, wanted 4s', log.entries.first.note
   end
+
+  def test_a_runner_line_gives_its_action_args_and_the_app_time
+    action, args, at = SuiteLog.runner_request('[Test Driver] runner kill-relaunch 4 at=1700000000000')
+    assert_equal ['kill-relaunch', '4', Time.at(1_700_000_000)], [action, args, at]
+  end
+
+  # The app's time isn't an argument, even when the action has none.
+  def test_a_runner_line_without_args_has_no_args
+    assert_equal ['kill', nil], SuiteLog.runner_request('[Test Driver] runner kill at=1700000000000').first(2)
+    assert_equal ['online', nil, nil], SuiteLog.runner_request('[Test Driver] runner online')
+  end
 end
