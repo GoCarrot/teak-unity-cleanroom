@@ -88,11 +88,13 @@ final class SandboxSheet: XCTestCase {
         return .answered
     }
 
+    // "label IN[c] {close,cancel}" didn't match the iPad prompt's "Cancel"; spelled out, it does.
+    private let closeOrCancel = NSPredicate(format: "label ==[c] 'close' OR label ==[c] 'cancel'")
+
     private func close(_ springboard: XCUIApplication, _ reason: String) -> SignIn {
         print("[driver] purchase sheet: note \(reason)")
-        // The sign-in sheet's close button is "close", in lower case.
-        let labels = ["close", "cancel"]
-        let close = springboard.buttons.matching(NSPredicate(format: "label IN[c] %@", labels)).firstMatch
+        // The sign-in sheet's close button is "close", in lower case; the iPad's prompt has "Cancel".
+        let close = springboard.buttons.matching(closeOrCancel).firstMatch
         if close.exists {
             close.tap()
         } else {
@@ -119,7 +121,7 @@ final class SandboxSheet: XCTestCase {
                     cleared.append("sign-in prompt")
                 }
             } else if texts(springboard).contains("Sandbox") {
-                let cancel = springboard.buttons.matching(NSPredicate(format: "label IN[c] %@", ["cancel", "close"])).firstMatch
+                let cancel = springboard.buttons.matching(closeOrCancel).firstMatch
                 guard cancel.exists else { break }
                 cancel.tap()
                 cleared.append("purchase sheet")
