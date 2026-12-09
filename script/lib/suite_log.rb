@@ -10,7 +10,10 @@ Entry = Struct.new(:name, :status, :note, keyword_init: true)
 class SuiteLog
   attr_reader :entries, :current, :restart_error
 
-  def initialize
+  # withheld maps a runner action the runner chose not to offer to why. A test the app skips for one
+  # of those is Not run, with the why as its note, rather than Skipped.
+  def initialize(withheld: {})
+    @withheld = withheld
     @entries = []
     @failed_by_runner = {}
     @announced = nil
@@ -56,7 +59,14 @@ class SuiteLog
     when /\[Test Driver\] result (.+): (Passed|Failed|Skipped)/
       name = Regexp.last_match(1).strip
       entry = @entries.find { |e| e.name == name && (e.status.nil? || e.status == 'Running') }
-      entry.status = (@failed_by_runner.key?(entry.object_id) ? 'Failed' : Regexp.last_match(2)) if entry
+      if entry
+        entry.status = @failed_by_runner.key?(entry.object_id) ? 'Failed' : Regexp.last_match(2)
+        action = line[/Skipped \(the runner can't (\S+)\)/, 1]
+        if entry.status == 'Skipped' && @withheld.key?(action)
+          entry.status = 'Not run'
+          entry.note = "not run: #{@withheld[action]}"
+        end
+      end
       @current = nil if entry.equal?(@current)
     when /\[Test Driver\] (can't resume .*)$/
       @restart_error ||= "The app #{Regexp.last_match(1)}."

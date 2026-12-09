@@ -58,4 +58,22 @@ class SuiteLogTest < Minitest::Test
     assert_equal ['kill', nil], SuiteLog.runner_request('[Test Driver] runner kill at=1700000000000').first(2)
     assert_equal ['online', nil, nil], SuiteLog.runner_request('[Test Driver] runner online')
   end
+
+  # The lines Test.Skip logs when the runner doesn't offer what a test needs.
+  def skipped(name, action) = ["begin #{name}", "result #{name}: Skipped (the runner can't #{action})"]
+
+  def test_a_test_skipped_for_an_action_the_runner_withheld_is_not_run_with_the_reason
+    log = feed(SuiteLog.new(withheld: { 'purchase-sheet' => 'iPad purchase (Touch ID)' }),
+               *listed('tests', ['SK1 Purchase Posts', 'Logout']),
+               *skipped('SK1 Purchase Posts', 'purchase-sheet'), 'begin Logout', 'result Logout: Passed')
+    assert_equal [['SK1 Purchase Posts', 'Not run'], %w[Logout Passed]], statuses(log)
+    assert_equal 'not run: iPad purchase (Touch ID)', log.entries.first.note
+  end
+
+  def test_a_test_skipped_for_any_other_missing_action_stays_skipped
+    log = feed(SuiteLog.new(withheld: { 'purchase-sheet' => 'iPad purchase (Touch ID)' }),
+               *listed('tests', ['Tap Link']), *skipped('Tap Link', 'tap-link'))
+    assert_equal [['Tap Link', 'Skipped']], statuses(log)
+    assert_nil log.entries.first.note
+  end
 end

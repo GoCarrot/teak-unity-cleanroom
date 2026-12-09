@@ -103,6 +103,15 @@ class DeviceDestination < Destination
   # list at launch and skips a test whose action isn't on it.
   def runner_actions = %w[kill-relaunch kill tap-link offline]
 
+  # devicectl's deviceType: "iPhone", "iPad", ...
+  def device_type
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'info.json')
+      _, status = Open3.capture2e('xcrun', 'devicectl', 'device', 'info', 'details', '--device', udid, '--json-output', path)
+      status.success? ? JSON.parse(File.read(path)).dig('result', 'hardwareProperties', 'deviceType') : nil
+    end
+  end
+
   # Opens the link page in Safari, over whatever is in front. True when Safari opened it.
   def open_page(url)
     _, status = run('xcrun', 'devicectl', 'device', 'process', 'launch', '--device', udid, '--terminate-existing',
@@ -649,13 +658,21 @@ if destination.runner_actions.include?('tap-link')
 end
 
 # App
-suite = SuiteLog.new
 app_pid = nil
 # The run id makes the run's player new (the app adds it to its player id), so every reward in the run
 # can be claimed.
 run_id = started_at.strftime('%Y%m%d%H%M%S')
 runner_actions = destination.runner_actions.dup
-runner_actions << 'purchase-sheet' if options[:device] && !sandbox_account.empty?
+# An iPad asks for Touch ID on the purchase sheet, which automation can't give, so its purchase tests
+# are reported Not run.
+withheld = {}
+if options[:device] && destination.device_type == 'iPad'
+  withheld['purchase-sheet'] = 'iPad purchase (Touch ID)'
+  say 'iPad: the purchase tests are not run (the sheet asks for Touch ID)'
+elsif options[:device] && !sandbox_account.empty?
+  runner_actions << 'purchase-sheet'
+end
+suite = SuiteLog.new(withheld: withheld)
 app_env = { 'TEAK_CLEANROOM_RUNNER' => runner_actions.join(','), 'TEAK_CLEANROOM_RUN_ID' => run_id }
 app_env[CRASH_AT_ENV] = options[:crash_at] if options[:crash_at]
 launch_cmd, launch_env = destination.launch_command(bundle_id, app_env)
