@@ -29,6 +29,8 @@ final class Driver: XCTestCase {
     /// foreground, so a return that doesn't take can't start a second full hold.
     private var holdOver = false
     private var holdLogged = false
+    /// Notification Center's hierarchy goes in the log once, the first time no way to open a cell works.
+    private var dumpedNotificationCenter = false
 
     /// Alert buttons the driver taps, in preference order. Anything else is logged, not tapped.
     private let acceptButtons = ["Allow", "Open"]
@@ -378,7 +380,8 @@ final class Driver: XCTestCase {
     }
 
     /// Opens our notification from the Cover Sheet: scroll it out from under the "N Notifications"
-    /// pill, swipe it right, and tap Open. Succeeds only once the app is in the foreground.
+    /// pill, swipe it right, and tap Open. Where a swipe shows no Open (iPadOS 27 on an iPad mini),
+    /// tap the cell instead. Succeeds only once the app is in the foreground.
     private func tapNotificationCenterCell() -> Bool {
         log("app backgrounded with no banner, checking Notification Center")
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.0))
@@ -411,13 +414,20 @@ final class Driver: XCTestCase {
                 .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: frame.minX + 200, dy: frame.midY)))
             Thread.sleep(forTimeInterval: 1)
         }
-        guard open.exists, tapCenter(of: open) else {
-            log("no Open action on the notification")
-            return leaveNotificationCenter()
+        if open.exists {
+            _ = tapCenter(of: open)
+        } else {
+            log("no Open action on the notification, tapping it")
+            let shown = notificationElement() ?? cell
+            _ = tapCenter(of: shown)
         }
         // A loaded host can take a while to bring the app up; the wait returns as soon as it's there.
         guard app.wait(for: .runningForeground, timeout: 15) else {
-            log("Open tapped but the app didn't come to the foreground")
+            log("the app didn't come to the foreground")
+            if !dumpedNotificationCenter {
+                dumpedNotificationCenter = true
+                log("Notification Center shows:\n\(springboard.debugDescription)")
+            }
             return leaveNotificationCenter()
         }
         log("app in foreground after Notification Center open")
