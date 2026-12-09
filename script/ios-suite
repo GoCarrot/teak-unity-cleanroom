@@ -191,7 +191,7 @@ class DeviceDestination < Destination
 
   # devicectl's console ends with "App terminated due to signal N." when the app dies by a signal.
   def termination_reason(_pid, _since, app_log)
-    signal = File.exist?(app_log) && File.read(app_log)[/App terminated due to signal (\d+)\./, 1]
+    signal = app_log && File.exist?(app_log) && File.read(app_log)[/App terminated due to signal (\d+)\./, 1]
     return nil unless signal
 
     name = Signal.signame(signal.to_i)
@@ -630,6 +630,10 @@ kill_app = lambda do
     app_reader.join(5)
   end
   app_wait = nil
+  # That console and pid were this kill's. A launch without a console (a notification tap) has neither,
+  # so a later exit isn't read as the runner's own SIGKILL.
+  app_log = nil
+  app_pid = nil
   killed
 end
 
@@ -758,7 +762,8 @@ when :exited
   elsif crashed
     puts "CRASHED in \"#{interrupted&.name}\": process #{app_pid} #{exit_reason}, but no crash report for #{bundle_id} was written."
   else
-    puts "App exited during \"#{interrupted&.name}\" with no crash report for #{bundle_id}."
+    puts "App exited during \"#{interrupted&.name}\" with no crash report for #{bundle_id}" \
+         "#{app_log ? '.' : ', and no console from this launch, so the reason is unknown.'}"
   end
   puts "Crash logs could not be read: #{crash_log_error}" if crash_log_error
 when :launch_failed
