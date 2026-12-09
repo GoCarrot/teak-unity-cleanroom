@@ -14,10 +14,12 @@ class DeadlineTest < Minitest::Test
   # The child is stuck the way a one-shot xcodebuild is when the device stops answering.
   def test_a_command_past_its_deadline_is_stopped_with_its_children
     started = Time.now
-    out, status = capture_with_deadline({}, ['sh', '-c', 'echo begun; sleep 60 & wait'], 1)
+    out, status = capture_with_deadline({}, ['sh', '-c', 'sleep 60 & echo "child $!"; wait'], 1)
     assert_nil status
-    assert_equal "begun\n", out
+    child = out[/child (\d+)/, 1]
+    assert child, 'the command never started its child'
     assert_operator Time.now - started, :<, 20
-    refute system('pgrep', '-f', 'sleep 60', out: File::NULL), 'the stuck child is still running'
+    # By pid, not by name: other sessions on this Mac run sleeps of their own.
+    assert_raises(Errno::ESRCH, 'the stuck child is still running') { Process.kill(0, child.to_i) }
   end
 end
