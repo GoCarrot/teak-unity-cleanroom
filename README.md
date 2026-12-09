@@ -108,7 +108,7 @@ For Android the following environment variables are available:
 For iOS, `IOS_LIFECYCLE` picks the app lifecycle:
 
 * `scene` (default) Unity's UIScene export as-is. The build fails if Unity stops emitting `UIApplicationSceneManifest`. Use on iOS 27.
-* `legacy` removes `UIApplicationSceneManifest` for an app-delegate build. Use as the iOS 26 and earlier control; it traps at launch on the iOS 27 SDK.
+* `legacy` removes `UIApplicationSceneManifest` for an app-delegate build. Use as the iOS 26 and earlier control, on Unity 6.3 only. Built with Xcode 27, it traps at launch on iOS 27. On Unity 6.7 and 7 it builds but never gets past startup, on any iOS.
 
 `IOS_SDK` is `device` (default) or `simulator`; use `simulator` to export a project that builds for the iOS Simulator. The simulator export is arm64-only and turns the Firebase iOS plugins off (their static libs have no arm64 simulator slice); a device export turns them back on.
 
@@ -117,6 +117,15 @@ For iOS, `IOS_LIFECYCLE` picks the app lifecycle:
 After the Unity export, `ios:build` appends a `post_install` to `Unity-iPhone/Podfile` that raises pods targeting below iOS 15.0 to 15.0 (Xcode 27 rejects anything lower). Pods already at 15.0 or higher are left alone.
 
 The installed app is named `<Lifecycle> <BuildType>` (e.g. `Scene Dev`) so you can tell which build you're running.
+
+### Every iOS variant in one go ###
+
+`script/ios-builds --sdk 4.3.18.beta1` builds a device archive for each editor and lifecycle: by default Unity 6000.3.28f1, 6000.7.0f1 and 7000.0.0a23, each `scene` and `legacy`. `--unity` and `--lifecycle` take comma-separated lists to build fewer. Leave out `--sdk` for the latest Teak SDK.
+
+* It runs `package:download package:import config:all` once per editor, then `ios:build ios:device_app` per lifecycle, so the device has to be in the team's profiles (see `test:ios` below).
+* Commit first. It won't start with tracked changes, `package:download` wipes untracked files, and it puts back the project files each editor rewrites.
+* Each variant lands in `build/ios-builds/<time>/<unity>-<lifecycle>/` with its `.xcarchive` and a `build-info.json`: cleanroom SHA, Unity, Teak SDK, Xcode, lifecycle, and whether the scene manifest is in `Info.plist`. `rake clean` leaves `build/ios-builds/` alone.
+* It stops at the first variant that fails and prints the end of its log. At the end it prints a `script/ios-suite` line for each app.
 
 ## install ##
 

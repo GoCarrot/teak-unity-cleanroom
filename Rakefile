@@ -471,8 +471,9 @@ end
 #
 # Tasks
 #
+# Keeps script/ios-builds' archives, which outlive the tree's next reset.
 task :clean do
-  sh 'git clean -fdx', verbose: false unless ci?
+  sh 'git clean -fdx -e /build/ios-builds/', verbose: false unless ci?
 end
 
 # Global Xcode state is shared by every worktree and Unity export on this machine.

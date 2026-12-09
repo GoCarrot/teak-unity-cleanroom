@@ -1,0 +1,114 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Builds a signed iOS device archive of the cleanroom for each Unity editor and lifecycle, one after
+# another, and writes what each was built from next to it (see the README). Every step is an existing
+# rake task; this only loops over them.
+#
+# Exit status: 0 every variant built, 1 one failed (the rest weren't built), 2 bad arguments or a
+# tree with uncommitted changes.
+
+require 'fileutils'
+require 'json'
+require 'open3'
+require 'optparse'
+require 'time'
+
+ROOT = File.expand_path('..', __dir__)
+EDITORS_DIR = '/Applications/Unity/Hub/Editor'
+# Unity 6.3, 6.7 LTS and the 7 alpha the 4.3.18 test pass runs on.
+DEFAULT_UNITY = %w[6000.3.28f1 6000.7.0f1 7000.0.0a23].freeze
+LIFECYCLES = %w[scene legacy].freeze
+
+options = { unity: DEFAULT_UNITY, lifecycle: LIFECYCLES, sdk: nil, out: nil }
+OptionParser.new do |o|
+  o.banner = 'Usage: script/ios-builds [options]'
+  o.on('--unity LIST', Array, "Editor versions (default #{DEFAULT_UNITY.join(',')})") { |v| options[:unity] = v }
+  o.on('--lifecycle LIST', Array, "scene and/or legacy (default #{LIFECYCLES.join(',')})") { |v| options[:lifecycle] = v }
+  o.on('--sdk VERSION', 'Teak SDK version to download, e.g. 4.3.18.beta1 (default: latest)') { |v| options[:sdk] = v }
+  o.on('--out DIR', 'Where archives go (default build/ios-builds/<time>)') { |v| options[:out] = File.expand_path(v) }
+end.parse!
+
+def fail_usage(message)
+  warn message
+  exit 2
+end
+
+bad = options[:lifecycle] - LIFECYCLES
+fail_usage "unknown lifecycle #{bad.join(', ')}; expected #{LIFECYCLES.join(' or ')}" unless bad.empty?
+missing = options[:unity].reject { |v| File.executable?(File.join(EDITORS_DIR, v, 'Unity.app', 'Contents', 'MacOS', 'Unity')) }
+fail_usage "Unity not installed: #{missing.join(', ')} (looked in #{EDITORS_DIR})" unless missing.empty?
+
+Dir.chdir(ROOT)
+
+def git(*args)
+  out, status = Open3.capture2('git', *args)
+  raise "git #{args.join(' ')} failed" unless status.success?
+
+  out
+end
+
+# package:download runs git clean, and each editor rewrites tracked project files that are put back
+# afterwards, so a tracked change would be lost.
+unless git('status', '--porcelain', '--untracked-files=no').empty?
+  fail_usage 'Commit or revert tracked changes first: the build resets the tree between editors.'
+end
+
+out_dir = options[:out] || File.join(ROOT, 'build', 'ios-builds', Time.now.strftime('%Y%m%d-%H%M%S'))
+FileUtils.mkdir_p(out_dir)
+sha = git('rev-parse', 'HEAD').strip
+xcode = `xcodebuild -version`.lines.map(&:strip).join(' ')
+archive = File.join(ROOT, 'build', 'Archives', 'teak-unity-cleanroom.xcarchive')
+
+def say(message)
+  puts "[ios-builds] #{message}"
+  $stdout.flush
+end
+
+def rake(env, *tasks, log:)
+  say "rake #{tasks.join(' ')} (log #{log})"
+  ok = system(env, 'bundle', 'exec', 'rake', *tasks, out: log, err: %i[child out])
+  return if ok
+
+  say "failed; the end of #{log}:"
+  puts File.readlines(log).last(30)
+  exit 1
+end
+
+def restore_tracked_files
+  changed = git('diff', '--name-only').split("\n")
+  system('git', 'checkout', 'HEAD', '--', *changed) unless changed.empty?
+end
+
+built = []
+options[:unity].each do |unity|
+  env = { 'UNITY_HOME' => File.join(EDITORS_DIR, unity) }
+  env['FL_TEAK_SDK_VERSION'] = options[:sdk] if options[:sdk]
+  begin
+    rake(env, 'package:download', 'package:import', 'config:all', log: File.join(out_dir, "#{unity}-setup.log"))
+    teak = File.read(File.join(ROOT, 'TEAK_VERSION')).strip
+    options[:lifecycle].each do |lifecycle|
+      name = "#{unity}-#{lifecycle}"
+      rake(env.merge('IOS_LIFECYCLE' => lifecycle), 'ios:build', 'ios:device_app', log: File.join(out_dir, "#{name}.log"))
+      dest = File.join(out_dir, name)
+      FileUtils.rm_rf(dest)
+      FileUtils.mkdir_p(dest)
+      FileUtils.cp_r(archive, dest)
+      app = Dir.glob(File.join(dest, '*.xcarchive', 'Products', 'Applications', '*.app')).first
+      manifest = system('plutil', '-extract', 'UIApplicationSceneManifest', 'raw', '-o', '/dev/null',
+                        File.join(app, 'Info.plist'), err: File::NULL)
+      info = { cleanroom_sha: sha, unity: unity, lifecycle: lifecycle, teak_sdk: teak, xcode: xcode,
+               scene_manifest: manifest, built_at: Time.now.iso8601, app: app }
+      File.write(File.join(dest, 'build-info.json'), "#{JSON.pretty_generate(info)}\n")
+      built << info
+      say "#{name}: built (Teak #{teak}, scene manifest #{manifest ? 'present' : 'absent'})"
+    end
+  ensure
+    restore_tracked_files
+  end
+end
+
+say "all #{built.size} built, cleanroom #{sha[0, 7]}, #{xcode}"
+built.each do |b|
+  puts "  #{b[:unity]} #{b[:lifecycle].ljust(6)}  script/ios-suite --app #{b[:app]} --device <udid>"
+end
