@@ -108,7 +108,7 @@ For Android the following environment variables are available:
 For iOS, `IOS_LIFECYCLE` picks the app lifecycle:
 
 * `scene` (default) Unity's UIScene export as-is. The build fails if Unity stops emitting `UIApplicationSceneManifest`. Use on iOS 27.
-* `legacy` removes `UIApplicationSceneManifest` for an app-delegate build. Use as the iOS 26 and earlier control, on Unity 6.3 only. Built with Xcode 27, it traps at launch on iOS 27. On Unity 6.7 and 7 it builds but never gets past startup, on any iOS.
+* `legacy` removes `UIApplicationSceneManifest` for an app-delegate build. Use as the iOS 26 and earlier control, on Unity 6.3 only. Built with Xcode 27, it traps at launch on iOS 27. On Unity 6.7 and 7 it builds but never gets past startup on iOS 26 or 27.
 
 `IOS_SDK` is `device` (default) or `simulator`; use `simulator` to export a project that builds for the iOS Simulator. The simulator export is arm64-only and turns the Firebase iOS plugins off (their static libs have no arm64 simulator slice); a device export turns them back on.
 
