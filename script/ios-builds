@@ -15,24 +15,50 @@ require 'optparse'
 require 'time'
 
 ROOT = File.expand_path('..', __dir__)
-EDITORS_DIR = '/Applications/Unity/Hub/Editor'
 LIFECYCLES = %w[scene legacy].freeze
-# Scene on Unity 6.3, 6.7 LTS and the 7 alpha. Legacy only on 6.3: on 6.7 and 7 a legacy build never
-# gets past startup.
-DEFAULT_VARIANTS = %w[6000.3.28f1:scene 6000.3.28f1:legacy 6000.7.0f1:scene 7000.0.0a23:scene].freeze
 
-options = { variants: DEFAULT_VARIANTS, sdk: nil, out: nil }
+def editor_binary(dir, version) = File.join(dir, version, 'Unity.app', 'Contents', 'MacOS', 'Unity')
+
+def installed_editors(dir)
+  Dir.children(dir).select { |v| File.executable?(editor_binary(dir, v)) }
+     .sort_by { |v| v.scan(/\d+|[a-z]+/).map { |part| part =~ /\d/ ? [0, part.to_i] : [1, part] } }
+rescue Errno::ENOENT
+  []
+end
+
+def pinned_editor
+  File.read(File.join(ROOT, 'ProjectSettings', 'ProjectVersion.txt'))[/^m_EditorVersion:\s*(\S+)/, 1]
+end
+
+# Scene on every installed editor. Legacy only on the editor the project pins: on 6.7 and 7 a legacy
+# build never gets past startup.
+def default_variants(dir)
+  installed = installed_editors(dir)
+  scene = installed.map { |v| "#{v}:scene" }
+  installed.include?(pinned_editor) ? scene.insert(installed.index(pinned_editor) + 1, "#{pinned_editor}:legacy") : scene
+end
+
+options = { editors_dir: '/Applications/Unity/Hub/Editor', variants: nil, sdk: nil, out: nil }
 OptionParser.new do |o|
   o.banner = 'Usage: script/ios-builds [options]'
-  o.on('--variants LIST', Array, "unity:lifecycle pairs (default #{DEFAULT_VARIANTS.join(',')})") { |v| options[:variants] = v }
+  o.on('--variants LIST', Array,
+       "unity:lifecycle pairs (default: scene on every installed editor, legacy on #{pinned_editor}; " \
+       "here #{default_variants(options[:editors_dir]).join(',')})") { |v| options[:variants] = v }
   o.on('--sdk VERSION', 'Teak SDK version to download, e.g. 4.3.18.beta1 (default: latest)') { |v| options[:sdk] = v }
   o.on('--out DIR', 'Where archives go (default build/ios-builds/<time>)') { |v| options[:out] = File.expand_path(v) }
+  o.on('--editors-dir DIR', "Where Unity editors are installed (default #{options[:editors_dir]})") do |v|
+    options[:editors_dir] = File.expand_path(v)
+  end
 end.parse!
 
 def fail_usage(message)
   warn message
   exit 2
 end
+
+EDITORS_DIR = options[:editors_dir]
+options[:variants] ||= default_variants(EDITORS_DIR)
+fail_usage "No Unity editors installed in #{EDITORS_DIR}" if options[:variants].empty?
 
 # Editor => its lifecycles, in the order given, so each editor sets up once.
 plan = {}
@@ -41,9 +67,9 @@ options[:variants].each do |variant|
   fail_usage "bad variant '#{variant}'; expected <unity>:<#{LIFECYCLES.join('|')}>" unless LIFECYCLES.include?(lifecycle)
   (plan[unity] ||= []) << lifecycle unless plan[unity]&.include?(lifecycle)
 end
-missing = plan.keys.reject { |v| File.executable?(File.join(EDITORS_DIR, v, 'Unity.app', 'Contents', 'MacOS', 'Unity')) }
+missing = plan.keys.reject { |v| File.executable?(editor_binary(EDITORS_DIR, v)) }
 fail_usage "Unity not installed: #{missing.join(', ')} (looked in #{EDITORS_DIR})" unless missing.empty?
-
+puts "[ios-builds] variants: #{options[:variants].join(', ')}"
 Dir.chdir(ROOT)
 
 def git(*args)
