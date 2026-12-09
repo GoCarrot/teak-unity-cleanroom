@@ -653,14 +653,22 @@ restore_network = lambda do
 end
 
 # Does what a test asked for. Runs on this thread, so the app's exit during a kill isn't read as a crash.
-handle_runner = lambda do |action, args|
+handle_runner = lambda do |action, args, requested_at|
   case action
   when 'kill-relaunch'
     # An optional delay, counted from the request: a test that backgrounds the app asks for the kill
-    # some seconds after.
+    # some seconds after. The line is read a second or more late, so only what's left is waited out. A
+    # kill that can't land within a second of the delay fails the test: it may have let a send through
+    # that the test means to cut off.
     delay = args.to_f
-    say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
-    sleep delay
+    late = requested_at ? Time.now - requested_at : 0
+    if delay.positive? && late > delay + 1
+      suite.fail_current(format('the kill landed %.1fs after the request, wanted %gs', late, delay))
+      say "killing the app late, #{format('%.1f', late)}s after the request, and launching it again"
+    else
+      say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
+      sleep [delay - late, 0].max
+    end
     kill_app.call
     app_wait, app_reader = launch_app.call
   when 'kill'
@@ -717,7 +725,10 @@ handle_run_log_line = lambda do |line|
     say "couldn't open #{url}" unless destination.open_url(url, bundle_id)
   end
   puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|resumed|result|suite complete|crashing|runner)/
-  handle_runner.call(Regexp.last_match(1), Regexp.last_match(2)) if acting && line =~ /\[Test Driver\] runner (\S+)(?: (.+))?$/
+  if acting && line =~ /\[Test Driver\] runner (\S+)(?: (.*?))?(?: at=(\d+))?$/
+    at = Regexp.last_match(3)
+    handle_runner.call(Regexp.last_match(1), Regexp.last_match(2), at && Time.at(at.to_i / 1000.0))
+  end
 end
 drain_run_log = lambda do
   handle_run_log_line.call(run_log_lines.pop) until run_log_lines.empty?

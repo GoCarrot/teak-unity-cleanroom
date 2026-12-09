@@ -38,4 +38,13 @@ class SuiteLogTest < Minitest::Test
     assert_nil log.restart_error
     assert_equal [%w[Identify Failed], %w[Resume Passed], %w[Logout Passed]], statuses(log)
   end
+
+  # The runner knows the kill came too late to test anything; the app's Passed mustn't hide that.
+  def test_a_test_the_runner_failed_stays_failed_when_the_app_passes_it
+    log = feed(SuiteLog.new, *listed('tests', %w[Background Logout]), 'begin Background', 'runner kill-relaunch 4 at=1')
+    log.fail_current('the kill landed 12.0s after the request, wanted 4s')
+    feed(log, 'resumed Background', 'result Background: Passed', 'begin Logout', 'result Logout: Passed')
+    assert_equal [%w[Background Failed], %w[Logout Passed]], statuses(log)
+    assert_equal 'the kill landed 12.0s after the request, wanted 4s', log.entries.first.note
+  end
 end
