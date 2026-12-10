@@ -69,13 +69,13 @@ Resets the cleanroom and configures the build to install the Teak SDK from Teak'
 
 Imports the Teak SDK located in the current directory, and then imports the Prime31 plugin or the UnityIAP plugin and additionally the Facebook SDK plugin.
 
-By default it will import the UnityIAP plugin, the Facebook SDK plugin, and the bundled FirebaseMessaging.unitypackage.
+By default it will import the UnityIAP plugin and the bundled FirebaseMessaging.unitypackage. The Facebook SDK plugin is imported only with `USE_FACEBOOK=true`.
 
 You can control what is used with the following environment variables:
 
 * `USE_UNITY_IAP` with 'true' or 'false' defaults to 'true'
 * `USE_PRIME31` with 'true' or 'false' defaults to 'false'
-* `FACEBOOK_SDK_VERSION` with a specific Facebook SDK for Unity version, defaults to '19.0.0'
+* `FACEBOOK_SDK_VERSION` with a specific Facebook SDK for Unity version, in full (`19.0.0`, not `19.0`), defaults to '19.0.0'
 * `USE_FACEBOOK` with 'true' or 'false' to control if Facebook is in the build, defaults to false
 
 ### config ###
