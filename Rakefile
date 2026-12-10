@@ -119,11 +119,12 @@ end
 
 # Checked up front so a bad value fails before Unity runs.
 abort 'PLAY_UPLOAD needs an integer PLAY_VERSION_CODE (above the last Play upload)' if play_upload? && ENV.fetch('PLAY_VERSION_CODE', '') !~ /\A\d+\z/
+abort "PLAY_APP and PLAY_UPLOAD have no Play app for BUILD_TYPE=#{BUILD_TYPE}" if play_app? && !PLAY_APP_CREDENTIALS.key?(BUILD_TYPE)
 
 def credentials
   return TEAK_CREDENTIALS[BUILD_TYPE] unless play_app?
 
-  TEAK_CREDENTIALS[BUILD_TYPE].merge(PLAY_APP_CREDENTIALS.fetch(BUILD_TYPE, {}))
+  TEAK_CREDENTIALS[BUILD_TYPE].merge(PLAY_APP_CREDENTIALS.fetch(BUILD_TYPE))
 end
 
 PACKAGE_NAME = credentials[:package_name]
