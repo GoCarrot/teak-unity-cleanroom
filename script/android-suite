@@ -32,6 +32,7 @@ require 'optparse'
 require 'rexml/document'
 require 'time'
 require_relative 'lib/device_rows'
+require_relative 'lib/link_page'
 require_relative 'lib/play_sheet'
 require_relative 'lib/suite_log'
 require_relative 'lib/suite_pid'
@@ -61,8 +62,6 @@ PURCHASE_SHEET_SECONDS = 90
 KILL_SECONDS = 10
 # After a bare kill, how long the app may stay down before something (a notification tap) launches it.
 RELAUNCH_BY = 120
-# The page the link tests tap, served from this Mac and reached over adb reverse.
-PAGE_DIR = File.join(ROOT, 'safari-links')
 CHROME = 'com.android.chrome'
 # How long a tapped link has to bring the app up: in front for a warm tap, a new process for a cold one.
 TAP_OPEN_WAIT = 30
@@ -347,35 +346,20 @@ def approve_link_domains
   say "approved #{unverified.join(', ')} for the app on this device"
 end
 
-# webrick isn't in the Gemfile, so the page's server runs outside any bundle this script was started in.
-def unbundled(&block)
-  defined?(Bundler) ? Bundler.with_unbundled_env(&block) : yield
-end
-
-# Serves the link page on this Mac and maps the device's port to it, so Chrome reaches it over USB.
-# The URL, or nil when the page can't be read on this Mac.
+# Serves the link page on this Mac, bound to localhost, and maps the device's port to it, so Chrome
+# reaches it over USB. The URL, or nil when this run's own server isn't the one serving it (LinkPage).
 def serve_link_page(port, log_path)
-  pid = unbundled do
-    Process.spawn('ruby', '-run', '-e', 'httpd', PAGE_DIR, '-p', port.to_s, '-b', '127.0.0.1',
-                  out: log_path, err: log_path, pgroup: true)
-  end
-  at_exit do
-    Process.kill('TERM', -pid)
-  rescue SystemCallError # already gone
-    nil
-  end
-  url = "http://localhost:#{port}/suite.html"
-  reached = 20.times.any? { system('curl', '-sf', '-o', File::NULL, url) || (sleep(0.5) && false) }
-  # Another server on the port (script/ios-suite's, say) answers too, but this one has then exited.
-  return nil unless reached && Process.waitpid(pid, Process::WNOHANG).nil?
+  server = LinkPage.serve(port: port, bind: '127.0.0.1', log_path: log_path)
+  return nil unless server
 
+  at_exit { LinkPage.stop(server) }
   adb('reverse', "tcp:#{port}", "tcp:#{port}")
   at_exit do
     adb('reverse', '--remove', "tcp:#{port}")
   rescue AdbHung
     nil
   end
-  url
+  "http://localhost:#{port}/#{LinkPage::PAGE}"
 end
 
 # Chrome's DevTools socket on the device, forwarded to a free port on this Mac. Its /json list gives
@@ -568,8 +552,8 @@ rescue AdbHung => e
 end
 unless page_url
   stop_before_suite(out_dir, options, :link_page_failed,
-                    "the link page didn't come up on port #{options[:port]}; is webrick installed (gem install webrick)? " \
-                    "See #{File.join(out_dir, 'server.log')}")
+                    "this run's link page server didn't come up on port #{options[:port]}: is another server on it, " \
+                    "or is webrick missing (gem install webrick)? See #{File.join(out_dir, 'server.log')}")
 end
 say "link page #{page_url}"
 devtools_port = forward_devtools

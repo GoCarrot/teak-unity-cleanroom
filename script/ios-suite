@@ -27,6 +27,7 @@ require 'socket'
 require 'time'
 require 'tmpdir'
 require_relative 'lib/deadline'
+require_relative 'lib/link_page'
 require_relative 'lib/run_log_watch'
 require_relative 'lib/secret_scan'
 require_relative 'lib/suite_log'
@@ -35,7 +36,6 @@ ROOT = File.expand_path('..', __dir__)
 DRIVER_PROJECT = File.join(ROOT, 'ios-driver', 'CleanroomDriver.xcodeproj')
 CRASH_AT_ENV = 'TEAK_CLEANROOM_CRASH_AT'
 RUN_LOG = 'test-driver.log'
-PAGE_DIR = File.join(ROOT, 'safari-links')
 SAFARI = 'com.apple.mobilesafari'
 
 options = { timeout: 2400, crash_at: nil, out: nil, allow_provisioning_updates: false, stop_hold: 60, port: 8405 }
@@ -439,12 +439,6 @@ def spawn_streaming(cmd, env, log_path, &on_line)
   [wait, reader]
 end
 
-# webrick isn't in the Gemfile, so the link page's server runs outside the bundle that rake test:ios
-# starts this script in.
-def unbundled(&block)
-  defined?(Bundler) ? Bundler.with_unbundled_env(&block) : yield
-end
-
 def stop(wait)
   return unless wait&.alive?
 
@@ -673,16 +667,15 @@ abort "driver never reported ready, see #{File.join(out_dir, 'driver.log')}" unl
 # The page a link test taps in Safari, served from this Mac (device only).
 page_url = nil
 if destination.runner_actions.include?('tap-link')
-  has_webrick = unbundled { system('ruby', '-e', 'require "webrick"', out: File::NULL, err: File::NULL) }
-  abort 'the link page server needs the webrick gem (gem install webrick)' unless has_webrick
+  abort 'the link page server needs the webrick gem (gem install webrick)' unless LinkPage.webrick?
   host = options[:host] || Socket.ip_address_list.find { |a| a.ipv4_private? && !a.ipv4_loopback? }&.ip_address
   abort 'no LAN address for the link page, pass --host' unless host
-  page_url = "http://#{host}:#{options[:port]}/suite.html"
-  server_wait, = unbundled do
-    spawn_streaming(['ruby', '-run', '-e', 'httpd', PAGE_DIR, '-p', options[:port].to_s, '-b', '0.0.0.0'], {},
-                    File.join(out_dir, 'server.log'))
-  end
+  page_url = "http://#{host}:#{options[:port]}/#{LinkPage::PAGE}"
+  server_log = File.join(out_dir, 'server.log')
+  server_wait = LinkPage.serve(port: options[:port], bind: '0.0.0.0', log_path: server_log)
+  abort "the link page server on port #{options[:port]} isn't this run's, see #{server_log}" unless server_wait
   children << server_wait
+  # The device reaches it at this Mac's LAN address, not localhost.
   reached = 20.times.any? { system('curl', '-sf', '-o', '/dev/null', page_url) || (sleep(0.5) && false) }
   abort "the link page isn't reachable at #{page_url}, see #{File.join(out_dir, 'server.log')}" unless reached
   say "link page #{page_url}"
