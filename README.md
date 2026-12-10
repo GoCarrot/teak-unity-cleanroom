@@ -235,9 +235,9 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
 
 ## Running the suite unattended on Android ##
 
-`rake test:android` uninstalls the app (and its data) from the device, installs the last Android build, runs the whole TestDriver suite with nobody touching the device, and prints every test's result. It follows logcat and does what a player would: answers the notification permission prompt, taps each notification Teak displays, and comes back from Settings.
+`rake test:android` uninstalls the app (and its data) from the device, installs the last Android build, runs the whole TestDriver suite with nobody touching the device, and prints every test's result. It follows logcat and does what a player would: answers the notification permission prompt, taps each notification the app posts, and comes back from Settings.
 
-* To build and run in one go: `rake package:download package:import config:all build:android:local test:android`, with one device attached or `ANDROID_SERIAL=<serial>`. That downloads the latest released SDK; with 4.3.17, "Re-displayed Animated Notification Opens Game" fails (see below).
+* To build and run in one go: `rake package:download package:import config:all build:android:local test:android`, with one device attached or `ANDROID_SERIAL=<serial>`. That downloads the latest released SDK. Two tests need a newer one than 4.3.17: "Re-displayed Animated Notification Opens Game" (see below) fails on 4.3.17, and "Offline Opt-Out Retry" needs 4.3.18.beta1 or newer.
 * Use a development build (the default `BUILD_TYPE`); the runner reads Teak's log lines from logcat, which a development build writes.
 * It only taps notifications this app posts.
 * Use a device without a lock screen PIN. The runner wakes the screen and dismisses the lock screen, but can't enter a PIN.
@@ -248,7 +248,10 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
   * It needs the `test_animated_small` push on Teak SDK - Dev to arrive animated, which takes that app's `android_11_suppress_animated_notifications` feature turned off. With it on, the push isn't animated and there's nothing to re-display.
   * Below Android 12 (API 31), the test's own cutoff, it skips itself and reports Passed without testing anything.
 * "Notification Reward (warm)" and "(cold)" schedule `test_incentivized_templated`, a rewarded push. Warm sends the app to the home screen; cold has the runner kill it, so the runner's tap on the notification launches it. Each checks that the claimed reward and the launch's attribution name the same reward.
-* Rows 3, 5 and 6 of [the device-run checks](#backgrounding-and-retry-checks-on-a-device) run as suite tests too, once each: "Property Set On Pause" (row 3), "Offline Retry Ladder" (row 5) and "Offline Opt-Out Retry" (row 6). "Property Set Before Backgrounding" runs as it does on iOS. "Offline Opt-Out Retry" needs 4.3.18.beta1 or newer, and opts push back in when it's done.
+* Rows 1, 3, 5 and 6 of [the device-run checks](#backgrounding-and-retry-checks-on-a-device) run as suite tests too, once each. The table there lists row 1 as iOS; on Android it runs here, in the suite.
+  * "Property Set Before Backgrounding" (row 1) and "Property Set On Pause" (row 3) work as on iOS: the runner kills the app 4s after the request, relaunches it, and the test reads the profile.
+  * "Offline Retry Ladder" (row 5) works as on iOS: the runner cuts the network, and the app asks for it back with `runner online` when Teak schedules the third retry, so the last try lands.
+  * "Offline Opt-Out Retry" (row 6) opts out of push with the network cut, waits for Teak's one retry and `request.retry.exhausted`, then asks for the network back and opts push back in.
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
 ### How an Android run works ###
@@ -257,7 +260,7 @@ The runner passes the actions it can do, `kill-relaunch`, `kill` and `offline`, 
 
 The runner acts on `[Test Driver] runner kill-relaunch [delay]` and `runner kill` as `script/ios-suite` does (see [How a run works](#how-a-run-works)). It kills the app with SIGKILL (`run-as <package> kill -9`), which needs a debuggable build; a development build is one. It doesn't use `am force-stop`, which leaves the package stopped, so no push reaches it until someone launches it. A kill that hasn't taken within 10s fails the test. After a kill, the runner follows the first new process to log a `[Test Driver]` line, and expects `[Test Driver] resumed <test>` from it. After `kill-relaunch`, if no new process logs within 120s of the runner's launch, the run stops as `relaunch_failed`. After a bare `kill`, the runner watches the system's notification list (`dumpsys notification`) and taps the app's new notification as soon as it's posted: logcat only gets Teak's `notification.display` for it once the app is up. If nothing has launched the app within 120s, the runner launches it, fails the test, and the same 120s limit then applies.
 
-On `runner offline <seconds>` the runner turns off whichever of Wi-Fi and mobile data are on (`svc wifi disable`, `svc data disable`), and turns them back on when the app logs `runner online`. If the app never asks, they come back after those seconds and the test fails. They also come back however the run ends.
+On `runner offline <seconds>` the runner turns off whichever of Wi-Fi and mobile data are on (`svc wifi disable`, `svc data disable`), and turns them back on when the app logs `runner online`. If the app never asks, they come back after those seconds and the test fails. They also come back when the runner exits. If the runner itself is killed mid-window, check Wi-Fi and mobile data are back on.
 
 If the app's process ends, or comes back as a new one, any other way before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. A relaunched app that can't resume, or starts the suite over, stops the run as `restarted`. Either way, and after `relaunch_failed`, the test the run was in is marked Failed. An adb call that hangs for 120s also stops the run. As on iOS, a finished run whose test list doesn't match the app's count fails as `bad_test_list`.
 
