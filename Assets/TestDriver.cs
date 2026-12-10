@@ -811,6 +811,9 @@ public partial class TestDriver : MonoBehaviour
         };
         this.storeController.OnPurchaseFailed += (FailedOrder order) => {
             Debug.Log("[TestDriver-UnityIAP] OnPurchaseFailed: " + order.FailureReason + " " + order.Details);
+#if UNITY_IOS && !UNITY_EDITOR && !TEAK_NOT_AVAILABLE
+            this.OnTestPurchaseFailed(order.FailureReason.ToString());
+#endif
         };
         // Fetched pending orders also arrive through OnPurchasePending, so a purchase that
         // completed while the app wasn't running gets confirmed at launch.
