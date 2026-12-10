@@ -285,6 +285,7 @@ def approve_link_domains
   states = adb('shell', 'pm', 'get-app-links', PACKAGE)
            .lines.drop_while { |l| !l.include?('Domain verification state:') }.drop(1)
            .map { |l| l.match(/\A\s+(\S+): (\S+)\s*\z/) }.take_while(&:itself).to_h(&:captures)
+  say 'no link domains read from pm get-app-links' if states.empty?
   states.each { |domain, state| say "link domain #{domain}: #{state}" }
   unverified = states.reject { |_, state| state == 'verified' }.keys
   return if unverified.empty?
