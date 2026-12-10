@@ -129,7 +129,9 @@ The installed app is named `<Lifecycle> <BuildType>` (e.g. `Scene Dev`) so you c
 
 ### An APK per Unity editor ###
 
-`script/android-builds --sdk 4.3.18.beta1` builds an APK with every editor installed under `/Applications/Unity/Hub/Editor` (`--editors-dir` points elsewhere). `--editors 6000.3.28f1,...` picks others. Leave out `--sdk` for the latest Teak SDK. For an upgrade run's older APK, `--sdk 4.3.17 --editors <one>`.
+`script/android-builds --sdk 4.3.18.beta1` builds an APK with every editor installed under `/Applications/Unity/Hub/Editor` (`--editors-dir` points elsewhere). `--editors 6000.3.28f1,...` builds with only those editors, in place of every installed one. Leave out `--sdk` for the latest Teak SDK.
+
+To check a newer build installs over an older one, build the older APK with `--sdk 4.3.17 --editors <one>`, install it, then `adb install -r` a newer APK over it. That keeps the app's data, as a Play update would.
 
 * Per editor it runs `package:download package:import config:all build:android:local`, so it needs no AWS credentials.
 * The build settings in its environment (`BUILD_TYPE`, `USE_IL2CPP_ON_ANDROID`, `MANAGED_STRIPPING`, ...) reach every build.
