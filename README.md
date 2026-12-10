@@ -236,6 +236,8 @@ Numbered rows check that player properties survive backgrounding, that requests 
 
 On iOS each of rows 1, 2 and 7 also reports whether Teak held its `io.teak.sdk.profileFlush` background task from the send to the reply.
 
+`rake test:ios` on a device runs rows 1, 2 and 4 as suite tests too: "Property Set Before Backgrounding", "Property Set On Pause" and "Property Set In Background" (the runner kills the app 4s after the request, relaunches it and the test reads the profile), and "Offline Retry Ladder" (the runner cuts the network; the app sets the number once it sees it gone, asks for the network back with `runner online` once Teak has scheduled the third retry, and checks the 2, 10 and 30s rungs from Teak's own log events, then the profile. If the app never asks, the runner restores the network after 120s and the test fails). They run once each, not `--trials` times.
+
 A pass on its own doesn't show a fix is there. Run a known-older SDK (`FL_TEAK_SDK_VERSION=4.3.17 rake package:download …`) to see what a row does without it.
 
 A trial where the app never became active is reported as not run: a system alert on the device does that.

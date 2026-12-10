@@ -94,7 +94,7 @@ class DeviceDestination < Destination
 
   # What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the
   # list at launch and skips a test whose action isn't on it.
-  def runner_actions = %w[kill-relaunch kill tap-link]
+  def runner_actions = %w[kill-relaunch kill tap-link offline]
 
   # Opens the link page in Safari, over whatever is in front. True when Safari opened it.
   def open_page(url)
@@ -217,7 +217,7 @@ class SimulatorDestination < Destination
 
   def label = "simulator #{udid}"
 
-  # Links are tapped in Safari on a device only.
+  # Links are tapped in Safari, and airplane mode set, on a device only.
   def runner_actions = %w[kill-relaunch kill]
 
   def app_running?(bundle_id, _executable, _scratch)
@@ -512,6 +512,7 @@ end
 # counts as failed, so it can't hold the run past its cap.
 DRIVER_TEST_SECONDS = 600
 one_shots = 0
+driver_lines = []
 run_driver_test = lambda do |test, env|
   one_shots += 1
   out, status = capture_with_deadline(driver_env.merge(env),
@@ -520,7 +521,8 @@ run_driver_test = lambda do |test, env|
                                        "-only-testing:DriverUITests/Driver/#{test}", *destination.xcodebuild_extra],
                                       DRIVER_TEST_SECONDS)
   File.write(File.join(out_dir, "#{test}-#{one_shots}.log"), out)
-  out.lines.grep(/\[driver\] /).each { |line| puts line[line.index('[driver] ')..] }
+  driver_lines = out.lines.grep(/\[driver\] /).map { |line| line[line.index('[driver] ')..] }
+  driver_lines.each { |line| puts line }
   say "driver step #{test} timed out after #{DRIVER_TEST_SECONDS}s, stopped it" unless status
   status&.success? || false
 end
@@ -623,7 +625,11 @@ end
 # True when the app is gone.
 kill_app = lambda do
   killed = destination.kill_app(bundle_id, executable, run_log_copy)
-  say "the app is still running after the kill" unless killed
+  # A kill that didn't land leaves the test checking an app that was never killed.
+  unless killed
+    say 'the app is still running after the kill'
+    suite.fail_current("couldn't kill the app")
+  end
   if app_wait
     app_wait.join(15)
     stop(app_wait)
@@ -637,11 +643,37 @@ kill_app = lambda do
   killed
 end
 
+# Brings the network back after the suite's offline test cut it.
+offline_until = nil
+restore_wifi = false
+restore_network = lambda do
+  next unless offline_until
+
+  offline_until = nil
+  stop(driver_wait)
+  restored = run_driver_test.call('testGoOnline', 'TEST_RUNNER_CLEANROOM_RESTORE_WIFI' => restore_wifi ? '1' : '0')
+  say restored ? 'network back' : 'airplane mode or Wi-Fi was not restored, check the device'
+  driver_wait, = start_driver.call
+end
+
 # Does what a test asked for. Runs on this thread, so the app's exit during a kill isn't read as a crash.
-handle_runner = lambda do |action, args|
+handle_runner = lambda do |action, args, requested_at|
   case action
   when 'kill-relaunch'
-    say 'killing the app and launching it again'
+    # An optional delay, counted from the request: a test that backgrounds the app asks for the kill
+    # some seconds after. The line is read a second or more late, so only what's left is waited out. A
+    # kill that can't land within a second of the delay fails the test: it may have let a send through
+    # that the test means to cut off.
+    delay = args.to_f
+    late = requested_at ? Time.now - requested_at : 0
+    if delay.positive? && late > delay + 1
+      suite.fail_current(format('the kill landed %.1fs after the request, wanted %gs', late, delay))
+      say "killing the app late, #{format('%.1f', late)}s after the request, and launching it again"
+    else
+      say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
+      # Never longer than the delay: a device clock ahead of this Mac's would otherwise push the kill late.
+      sleep [[delay - late, delay].min, 0].max
+    end
     kill_app.call
     app_wait, app_reader = launch_app.call
   when 'kill'
@@ -649,12 +681,29 @@ handle_runner = lambda do |action, args|
     say 'killing the app, the driver opens it from its notification'
     kill_app.call
     relaunch_by = Time.now + 120
+  when 'offline'
+    # The network stays off until the app asks for it back (`runner online`), once Teak has scheduled
+    # the retry that has to land. If that ask never comes, it's restored after the seconds given, and
+    # the test fails on its own for the missing ask.
+    seconds = args.to_i
+    say "airplane mode until the app asks for the network back, or #{seconds}s"
+    stop(driver_wait)
+    offline_ok = run_driver_test.call('testGoOffline', {})
+    restore_wifi = driver_lines.any? { |line| line.include?('turned Wi-Fi off') }
+    say 'airplane mode failed, check the device' unless offline_ok
+    offline_until = Time.now + seconds
+    driver_wait, = start_driver.call
+  when 'online'
+    restore_network.call
   when 'tap-link'
     mode, label = args.to_s.split(' ', 2)
     say "tapping \"#{label}\" in Safari, #{mode}"
     stop(driver_wait)
     kill_app.call if mode == 'cold'
-    say "couldn't open the link page in Safari" unless destination.open_page(page_url)
+    unless destination.open_page(page_url)
+      say "couldn't open the link page in Safari"
+      suite.fail_current("couldn't open the link page in Safari")
+    end
     sleep 3
     tapped = run_driver_test.call('testTapLink', 'TEST_RUNNER_CLEANROOM_TAP_LABEL' => label, 'TEST_RUNNER_CLEANROOM_TAP_MODE' => mode)
     say "tap #{tapped ? 'done' : 'failed'}"
@@ -681,10 +730,14 @@ handle_run_log_line = lambda do |line|
   if line =~ /\[Test Driver\] external open (\S+)/
     url = Regexp.last_match(1)
     say "opening #{url}"
-    say "couldn't open #{url}" unless destination.open_url(url, bundle_id)
+    unless destination.open_url(url, bundle_id)
+      say "couldn't open #{url}"
+      suite.fail_current("couldn't open #{url}")
+    end
   end
   puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|resumed|result|suite complete|crashing|runner)/
-  handle_runner.call(Regexp.last_match(1), Regexp.last_match(2)) if acting && line =~ /\[Test Driver\] runner (\S+)(?: (.+))?$/
+  request = acting && SuiteLog.runner_request(line)
+  handle_runner.call(*request) if request
 end
 drain_run_log = lambda do
   handle_run_log_line.call(run_log_lines.pop) until run_log_lines.empty?
@@ -694,6 +747,10 @@ deadline = started_at + options[:timeout]
 outcome = nil
 until outcome
   drain_run_log.call
+  if offline_until && Time.now >= offline_until
+    say 'the app never asked for the network back, restoring it'
+    restore_network.call
+  end
   if relaunch_by
     if destination.app_running?(bundle_id, executable, run_log_copy)
       relaunch_by = nil

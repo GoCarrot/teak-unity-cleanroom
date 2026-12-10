@@ -62,7 +62,9 @@ public partial class TestDriver {
             PlayerPrefs.Save();
         }
 #endif
-        Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "[Test Driver] runner {0}", test.RunnerAction);
+        // The time goes with it, so a runner that reads the line late can still count a delay from here.
+        Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "[Test Driver] runner {0} at={1}", test.RunnerAction,
+                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }
 
     /// <summary>

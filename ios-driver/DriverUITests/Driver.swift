@@ -218,6 +218,34 @@ final class Driver: XCTestCase {
         Thread.sleep(forTimeInterval: seconds)
     }
 
+    /// Turns airplane mode on, puts the app back in front, and returns, leaving the network off.
+    /// script/ios-suite runs it for the suite's offline test, and testGoOnline when the app asks.
+    /// Logs "turned Wi-Fi off" when it did, so the runner can pass that on.
+    func testGoOffline() throws {
+        let env = ProcessInfo.processInfo.environment
+        app = XCUIApplication(bundleIdentifier: env["CLEANROOM_BUNDLE_ID"] ?? "io.teak.app.unity.dev")
+        addUIInterruptionMonitor(withDescription: "other alerts") { !$0.label.contains("local network") }
+        guard setAirplaneMode(true) else {
+            XCTFail("couldn't turn airplane mode on")
+            return
+        }
+        if turnedWifiOff { log("turned Wi-Fi off") }
+        app.activate()
+        log("offline")
+    }
+
+    /// Turns airplane mode off, and Wi-Fi back on when CLEANROOM_RESTORE_WIFI is 1, then puts the app
+    /// back in front.
+    func testGoOnline() throws {
+        let env = ProcessInfo.processInfo.environment
+        app = XCUIApplication(bundleIdentifier: env["CLEANROOM_BUNDLE_ID"] ?? "io.teak.app.unity.dev")
+        addUIInterruptionMonitor(withDescription: "other alerts") { !$0.label.contains("local network") }
+        turnedWifiOff = env["CLEANROOM_RESTORE_WIFI"] == "1"
+        XCTAssertTrue(setAirplaneMode(false), "airplane mode or Wi-Fi was not restored")
+        app.activate()
+        log("online")
+    }
+
     /// True once airplane mode reads the wanted state.
     private func setAirplaneMode(_ on: Bool) -> Bool {
         UIDevice.current.userInterfaceIdiom == .pad ? setAirplaneModeInSettings(on) : setAirplaneModeInControlCenter(on)

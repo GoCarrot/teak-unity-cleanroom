@@ -3,7 +3,8 @@
 # TestDriver's log lines, shared by script/ios-suite and script/android-suite.
 
 # One test in run order. Names can repeat ("Delete Email" runs twice), so lines match by position.
-Entry = Struct.new(:name, :status, keyword_init: true)
+# note says why, when the runner knows more than the app's result does.
+Entry = Struct.new(:name, :status, :note, keyword_init: true)
 
 # Reads TestDriver's log lines into per-test results.
 class SuiteLog
@@ -11,6 +12,7 @@ class SuiteLog
 
   def initialize
     @entries = []
+    @failed_by_runner = {}
     @announced = nil
     @current = nil
     @complete = false
@@ -54,13 +56,32 @@ class SuiteLog
     when /\[Test Driver\] result (.+): (Passed|Failed|Skipped)/
       name = Regexp.last_match(1).strip
       entry = @entries.find { |e| e.name == name && (e.status.nil? || e.status == 'Running') }
-      entry.status = Regexp.last_match(2) if entry
+      entry.status = (@failed_by_runner.key?(entry.object_id) ? 'Failed' : Regexp.last_match(2)) if entry
       @current = nil if entry.equal?(@current)
     when /\[Test Driver\] (can't resume .*)$/
       @restart_error ||= "The app #{Regexp.last_match(1)}."
     when /\[Test Driver\] suite complete/
       @complete = true
     end
+  end
+
+  # [action, args, requested_at] for a "[Test Driver] runner <action> [args] at=<epoch ms>" line, or nil.
+  # The app's time comes off the end first, so it never reads as an action's args.
+  def self.runner_request(line)
+    request = line[/\[Test Driver\] runner (.+)$/, 1]
+    return nil unless request
+
+    at = request.slice!(/ at=(\d+)\z/) && Regexp.last_match(1)
+    action, args = request.split(' ', 2)
+    [action, args, at && Time.at(at.to_i / 1000.0)]
+  end
+
+  # Fails the test that's running, whatever the app reports for it: the runner saw it go wrong.
+  def fail_current(note)
+    return unless @current
+
+    @failed_by_runner[@current.object_id] = true
+    @current.note = note
   end
 
   # What's wrong with the test list, or nil. A name line lost or split by other output leaves its
@@ -78,7 +99,9 @@ class SuiteLog
     puts
     puts "Results (#{heading})"
     puts '-' * 72
-    @entries.each_with_index { |e, i| puts format('%3d  %-10s %s', i + 1, e.status, e.name) }
+    @entries.each_with_index do |e, i|
+      puts format('%3d  %-10s %s', i + 1, e.status, e.name) + (e.note ? " (#{e.note})" : '')
+    end
     puts '-' * 72
     puts @entries.group_by(&:status).transform_values(&:size).map { |k, v| "#{k}: #{v}" }.join(', ')
     puts
