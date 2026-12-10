@@ -31,8 +31,7 @@ class RunLogWatch
     @mutex.synchronize { @misses >= @limit }
   end
 
-  # Starts over as if nothing had been read: a new build installed over the app hasn't written its log
-  # yet, and its copies fail until it does.
+  # Copies can fail while a new build is installed over the app; count from the next good one.
   def reset
     @mutex.synchronize do
       @read_once = false
