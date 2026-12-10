@@ -58,4 +58,59 @@ class SuiteLogTest < Minitest::Test
     assert_equal ['kill', nil], SuiteLog.runner_request('[Test Driver] runner kill at=1700000000000').first(2)
     assert_equal ['online', nil, nil], SuiteLog.runner_request('[Test Driver] runner online')
   end
+
+  def started_on_the_old_build
+    feed(SuiteLog.new, *listed('tests', %w[Identify Upgrade SK1]),
+         'begin Identify', 'result Identify: Passed', 'begin Upgrade', 'runner upgrade')
+  end
+
+  # The upgraded build has a test the first one didn't; it has to show in the results.
+  def test_a_resume_on_a_longer_list_keeps_the_results_and_adds_the_new_tests
+    log = feed(started_on_the_old_build, *listed('tests after resume', %w[Identify Upgrade SK1 SK2]),
+               'resumed Upgrade', 'result Upgrade: Passed', 'begin SK1', 'result SK1: Passed',
+               'begin SK2', 'result SK2: Failed')
+    assert_equal [%w[Identify Passed], %w[Upgrade Passed], %w[SK1 Passed], %w[SK2 Failed]], statuses(log)
+    assert_nil log.list_error
+  end
+
+  def test_a_resume_on_the_same_list_changes_nothing
+    log = feed(started_on_the_old_build, *listed('tests after resume', %w[Identify Upgrade SK1]),
+               'resumed Upgrade', 'result Upgrade: Passed')
+    assert_equal [%w[Identify Passed], %w[Upgrade Passed], ['SK1', nil]], statuses(log)
+    assert_nil log.list_error
+  end
+
+  # Every resume relists the tests, and the runner's failure has to outlast that.
+  def test_a_test_the_runner_failed_stays_failed_across_a_relist
+    log = feed(SuiteLog.new, *listed('tests', %w[Identify Background Logout]), 'begin Identify', 'result Identify: Passed',
+               'begin Background', 'runner kill-relaunch 4 at=1')
+    log.fail_current('the kill landed 866.1s after the request, wanted 4s')
+    feed(log, *listed('tests after resume', %w[Identify Background Logout]), 'resumed Background',
+         'result Background: Passed')
+    assert_equal [%w[Identify Passed], %w[Background Failed], ['Logout', nil]], statuses(log)
+    assert_equal 'the kill landed 866.1s after the request, wanted 4s', log.entries[1].note
+  end
+
+  def test_a_list_that_differs_before_the_resumed_test_is_an_error
+    log = feed(started_on_the_old_build, *listed('tests after resume', %w[Login Upgrade SK1]), 'resumed Upgrade')
+    assert_match(/differs from the first one before "Upgrade"/, log.list_error)
+  end
+
+  # The lines Test.Skip logs when the runner doesn't offer what a test needs.
+  def skipped(name, action) = ["begin #{name}", "result #{name}: Skipped (the runner can't #{action})"]
+
+  def test_a_test_skipped_for_an_action_the_runner_withheld_is_not_run_with_the_reason
+    log = feed(SuiteLog.new(withheld: { 'purchase-sheet' => 'iPad purchase (Touch ID)' }),
+               *listed('tests', ['SK1 Purchase Posts', 'Logout']),
+               *skipped('SK1 Purchase Posts', 'purchase-sheet'), 'begin Logout', 'result Logout: Passed')
+    assert_equal [['SK1 Purchase Posts', 'Not run'], %w[Logout Passed]], statuses(log)
+    assert_equal 'not run: iPad purchase (Touch ID)', log.entries.first.note
+  end
+
+  def test_a_test_skipped_for_any_other_missing_action_stays_skipped
+    log = feed(SuiteLog.new(withheld: { 'purchase-sheet' => 'iPad purchase (Touch ID)' }),
+               *listed('tests', ['Tap Link']), *skipped('Tap Link', 'tap-link'))
+    assert_equal [['Tap Link', 'Skipped']], statuses(log)
+    assert_nil log.entries.first.note
+  end
 end

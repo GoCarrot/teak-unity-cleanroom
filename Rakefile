@@ -50,6 +50,10 @@ UNITY_HOME = ENV.fetch('UNITY_HOME') do
   version = pinned_unity_version
   version ? File.join(UNITY_EDITORS_DIR, version) : nil
 end
+# The sandbox account and password are for script/ios-suite alone. They come out of rake's environment
+# as the Rakefile loads, before any task runs, because xcodebuild stores the environment it was started
+# with in its build data, and rake starts the app's xcodebuild. test:ios hands them to ios-suite.
+SANDBOX_ENV = %w[CLEANROOM_SANDBOX_ACCOUNT CLEANROOM_SANDBOX_PASSWORD].to_h { |key| [key, ENV.delete(key)] }.compact
 RVM_VARS = %w[GEM_HOME IRBRC MY_RUBY_HOME GEM_PATH].freeze
 BUILD_TYPE = ENV.fetch('BUILD_TYPE', 'dev')
 IOS_LIFECYCLES = %w[scene legacy].freeze
@@ -955,8 +959,9 @@ namespace :test do
              end
     crash_at = ENV['CRASH_AT'] ? ['--crash-at', ENV['CRASH_AT']] : []
     provisioning = ENV['ALLOW_PROVISIONING_UPDATES'] == '1' ? ['--allow-provisioning-updates'] : []
-    sh File.join(PROJECT_PATH, 'script', 'ios-suite'), '--app', built_ios_app, *target, *crash_at, *provisioning,
-       verbose: false
+    upgrade = ENV['UPGRADE_FROM'] ? ['--upgrade-from', ENV['UPGRADE_FROM']] : []
+    sh SANDBOX_ENV, File.join(PROJECT_PATH, 'script', 'ios-suite'), '--app', built_ios_app, *target, *crash_at,
+       *provisioning, *upgrade, verbose: false
   end
 
   desc 'Run the suite unattended on the attached Android device (ANDROID_SERIAL=<serial> picks one)'
