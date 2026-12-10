@@ -97,6 +97,21 @@ class SuiteLog
     [action, args, at && Time.at(at.to_i / 1000.0)]
   end
 
+  # When to kill for "kill-relaunch <delay>": [seconds to sleep first, nil, nil] or, when the line was
+  # read too late, [0, seconds late, why the test fails]. The delay counts from the app's time on the line, and only what's
+  # left is waited out. A kill that can't land within a second of the delay may have let a send through
+  # that the test means to cut off. Never longer than the delay: a device clock ahead of this Mac's
+  # would otherwise push the kill late.
+  def self.kill_wait(args, requested_at, now = Time.now)
+    delay = args.to_f
+    late = requested_at ? now - requested_at : 0
+    if delay.positive? && late > delay + 1
+      [0, late, format('the kill landed %.1fs after the request, wanted %gs', late, delay)]
+    else
+      [[[delay - late, delay].min, 0].max, nil, nil]
+    end
+  end
+
   # Fails the test that's running, whatever the app reports for it: the runner saw it go wrong.
   def fail_current(note)
     return unless @current

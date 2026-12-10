@@ -59,6 +59,25 @@ class SuiteLogTest < Minitest::Test
     assert_equal ['online', nil, nil], SuiteLog.runner_request('[Test Driver] runner online')
   end
 
+  # The line is read late; only what's left of the delay is waited out.
+  def test_a_kill_waits_out_what_is_left_of_the_delay
+    at = Time.at(1_700_000_000)
+    assert_equal [2.5, nil, nil], SuiteLog.kill_wait('4', at, at + 1.5)
+    assert_equal [0, nil, nil], SuiteLog.kill_wait(nil, at, at + 1.5)
+  end
+
+  # A device clock ahead of this Mac's mustn't push the kill past the delay.
+  def test_a_kill_never_waits_longer_than_the_delay
+    at = Time.at(1_700_000_000)
+    assert_equal [4.0, nil, nil], SuiteLog.kill_wait('4', at, at - 3)
+  end
+
+  def test_a_kill_read_more_than_a_second_past_the_delay_fails_the_test
+    at = Time.at(1_700_000_000)
+    assert_equal [0, 12.0, 'the kill landed 12.0s after the request, wanted 4s'], SuiteLog.kill_wait('4', at, at + 12)
+    assert_equal [0, nil, nil], SuiteLog.kill_wait('4', at, at + 5)
+  end
+
   def started_on_the_old_build
     feed(SuiteLog.new, *listed('tests', %w[Identify Upgrade SK1]),
          'begin Identify', 'result Identify: Passed', 'begin Upgrade', 'runner upgrade')
