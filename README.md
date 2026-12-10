@@ -247,6 +247,8 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
   * The test needs a Teak SDK with the animated re-display change. 4.3.17 doesn't have it, and teak-unity 4.3-stable still pins Android 4.3.17. [The steps one green run used to build one](https://linear.app/teakio/issue/C-2586#comment-cf9f7505) are on C-2586.
   * It needs the `test_animated_small` push on Teak SDK - Dev to arrive animated, which takes that app's `android_11_suppress_animated_notifications` feature turned off. With it on, the push isn't animated and there's nothing to re-display.
   * Below Android 12 (API 31), the test's own cutoff, it skips itself and reports Passed without testing anything.
+* "Notification Reward (warm)" and "(cold)" schedule `test_incentivized_templated`, a rewarded push. Warm sends the app to the home screen; cold has the runner kill it, so the runner's tap on the notification launches it. Each checks that the claimed reward and the launch's attribution name the same reward.
+* Rows 3, 5 and 6 of [the device-run checks](#backgrounding-and-retry-checks-on-a-device) run as suite tests too, once each: "Property Set On Pause" (row 3), "Offline Retry Ladder" (row 5) and "Offline Opt-Out Retry" (row 6). "Property Set Before Backgrounding" runs as it does on iOS. "Offline Opt-Out Retry" needs 4.3.18.beta1 or newer, and opts push back in when it's done.
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
 ### How an Android run works ###

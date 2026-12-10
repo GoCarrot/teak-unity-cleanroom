@@ -692,11 +692,15 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                 tests.Insert(tests.FindIndex(t => t.Name == "Push Notification Permission") + 1, this.UpgradeTest());
             }
             tests.InsertRange(tests.FindIndex(t => t.Name == "Resume After Kill") + 1, this.LinkTests());
+#endif
+#if (UNITY_IOS || UNITY_ANDROID) && !TEAK_NOT_AVAILABLE
             tests.InsertRange(tests.FindIndex(t => t.Name == "Notification with Emoji") + 1, this.NotificationRewardTests());
 #endif
-#if UNITY_IOS && !UNITY_EDITOR && !TEAK_NOT_AVAILABLE
+#if (UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR && !TEAK_NOT_AVAILABLE
             // After the attribute tests, which read and write the same profile number.
             tests.InsertRange(tests.FindIndex(t => t.Name == "Profile Sequence Increments") + 1, this.SuiteRowTests());
+#endif
+#if UNITY_IOS && !UNITY_EDITOR && !TEAK_NOT_AVAILABLE
             tests.InsertRange(tests.FindIndex(t => t.Name == "Trigger SDK Exception (Sentry breadcrumbs)"), this.PurchaseTests());
 #endif
             return tests;
