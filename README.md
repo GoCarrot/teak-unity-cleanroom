@@ -86,7 +86,6 @@ By default it will configure a 'dev' build, you can specify the build type using
 
 * `dev` Development build and Teak credentials for Teak SDK - Dev
 * `prod` Production build and credentials for Teak SDK - Prod
-* `mismatch` A development build with mismatching Firebase credentials
 
 ## build ##
 
@@ -101,7 +100,10 @@ For Android the following environment variables are available:
 
 * `USE_IL2CPP_ON_ANDROID` with 'true' or 'false' defaults to 'true' (IL2CPP + arm64-v8a; set 'false' for a Mono/armeabi-v7a build)
 * `TARGET_API` to set the targetSdkLevel for Android, defaults to 36
+* `PLAY_APP=true` builds as `io.teak.sdk.unity.dev`, the dev app on Google Play, so test purchases work. Needs a license tester account on the device
 * `ANDROID_MINIFY=true` builds a release APK minified by R8. It stays debuggable, so the runners can read Teak's log
+
+Play finds in-app products by the app's package, so only a `PLAY_APP=true` build can buy. It's still a debuggable, debug-signed APK: Play lets a license tester buy in a sideloaded build. iOS, Amazon and WebGL builds refuse `PLAY_APP`.
 
 `MANAGED_STRIPPING=high` (or `low`, `medium`) overrides the managed code stripping level for one Android or iOS build.
 
@@ -177,6 +179,8 @@ For each purchase the runner runs the driver's `SandboxSheet/testConfirmPurchase
 
 The store asks for the sandbox account's password from time to time. The driver types it into a prompt that shows "[Environment: Sandbox]" and the account, once per purchase. Without the password, or on any other prompt, it closes the prompt and the test fails, with the reason in the results. A device that isn't signed in gets a plain "Sign in to Apple Account" prompt instead of the sheet, so its purchase tests fail; sign it in first (step 2 above).
 
+A store alert whose only button is OK and that says "[Environment: Sandbox]" keeps the app inactive until it's dismissed, and the suite stalls until the run's time cap (2400s by default, `script/ios-suite --timeout`). The driver taps OK on one, unless it has a text field (a sign-in prompt). On an iPhone 14 Pro Max on iOS 18.7, that has been run against the "You're all set" alert left up after a purchase. A store error alert, "There's no information available for In-App Purchases", was seen once on iOS 26.3.1, reported with the same label and only OK; the driver hasn't been run against one.
+
 On an iPad the runner doesn't offer purchases at all, and the purchase tests are Not run, with the note "not run: iPad purchase (Touch ID)". It checks the device type with `devicectl`. On the iPad mini (A17 Pro) on iPadOS 27.2.1 the sheet asks for Touch ID, which the driver can't give, and the runner treats every iPad the same. Not run still fails the run, as any test that didn't pass does.
 
 The password has to leave no copy behind. xcodebuild stores the environment it was started with: a test run's in its result bundle, a build's in DerivedData's `XCBuildData`. So `rake` takes both variables out of its own environment as the Rakefile loads, and passes them only to `script/ios-suite`, which takes them out of its own before it starts anything and hands the password only to the purchase and sign-in steps. Typed text can also end up in those steps' result bundle and log, and in the driver's DerivedData.
@@ -247,7 +251,13 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
   * Below Android 12 (API 31), the test's own cutoff, it skips itself and reports Passed without testing anything.
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
-If the app's process ends, or comes back as a new one, before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. An adb call that hangs for 120s also stops the run. As on iOS, a finished run whose test list doesn't match the app's count fails as `bad_test_list`.
+### How an Android run works ###
+
+The runner passes the actions it can do, `kill-relaunch` and `kill`, and a run id as intent extras on every launch it makes (`--es teak_cleanroom_runner kill-relaunch,kill --es teak_cleanroom_run_id <id>`). On Android the app reads these intent extras, not the `TEAK_CLEANROOM_RUNNER` and `TEAK_CLEANROOM_RUN_ID` environment variables iOS uses. The app logs what it read as `[Test Driver] capabilities [...]`, and the runner says so if that isn't what it passed. As on iOS, each run is a new player, and a test whose action the runner didn't pass reports Skipped.
+
+The runner acts on `[Test Driver] runner kill-relaunch [delay]` and `runner kill` as `script/ios-suite` does (see [How a run works](#how-a-run-works)). It kills the app with SIGKILL (`run-as <package> kill -9`), which needs a debuggable build; a development build is one. It doesn't use `am force-stop`, which leaves the package stopped, so no push reaches it until someone launches it. A kill that hasn't taken within 10s fails the test. After a kill, the runner follows the first new process to log a `[Test Driver]` line, and expects `[Test Driver] resumed <test>` from it. After `kill-relaunch`, if no new process logs within 120s of the runner's launch, the run stops as `relaunch_failed`. After a bare `kill`, the runner waits 120s for something else (a notification tap) to launch the app; if nothing has, it launches the app itself, and the same 120s limit then applies.
+
+If the app's process ends, or comes back as a new one, any other way before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. A relaunched app that can't resume, or starts the suite over, stops the run as `restarted`. Either way, and after `relaunch_failed`, the test the run was in is marked Failed. An adb call that hangs for 120s also stops the run. As on iOS, a finished run whose test list doesn't match the app's count fails as `bad_test_list`.
 
 `rake test:android` fails whenever the run doesn't pass, whether a test failed or the run didn't finish. The printed table (or, when the run stopped before the suite started, its message) and `results.json`'s `outcome` say which. Logcat and `results.json` go to `build/android-suite/<time>/`. `script/android-suite --help` has the options; the comment at the top of the script lists its exit statuses.
 
