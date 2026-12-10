@@ -826,7 +826,7 @@ public partial class TestDriver : MonoBehaviour
         };
         this.storeController.OnPurchaseFailed += (FailedOrder order) => {
             Debug.Log("[TestDriver-UnityIAP] OnPurchaseFailed: " + order.FailureReason + " " + order.Details);
-#if UNITY_IOS && !UNITY_EDITOR && !TEAK_NOT_AVAILABLE
+#if !UNITY_EDITOR && !TEAK_NOT_AVAILABLE
             this.OnTestPurchaseFailed(order.FailureReason.ToString());
 #endif
         };

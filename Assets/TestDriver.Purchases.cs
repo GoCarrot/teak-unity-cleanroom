@@ -1,8 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 
-#if UNITY_IOS && !UNITY_EDITOR && !TEAK_NOT_AVAILABLE
+// Test purchases on a device: Apple's sandbox, or Google Play through Unity IAP 5 (not Amazon).
+#if !UNITY_EDITOR && !TEAK_NOT_AVAILABLE && (UNITY_IOS || (UNITY_ANDROID && UNITY_PURCHASING_V5 && !AMAZON))
+public partial class TestDriver {
+    const string PurchaseEndpoint = "/me/purchase";
+
+#if UNITY_IOS
 // Sandbox purchases. Each asks the runner for "purchase-sheet": the driver confirms the system sheet,
 // but only one that shows it's a sandbox purchase on the sandbox account (SandboxSheet.swift).
 //
@@ -10,11 +16,8 @@ using System.Runtime.InteropServices;
 //        to /me/purchase with no call from the game, and get a reply.
 //   SK2: bought through Unity IAP 5, which hands the transaction to ReportStoreKit2Transaction
 //        (TestDriver.cs). Teak has to send it, with its JWS, and get a reply. IAP 5 builds only.
-public partial class TestDriver {
     [DllImport("__Internal")]
     private static extern void TeakCleanroomSK1Purchase(string productId);
-
-    const string PurchaseEndpoint = "/me/purchase";
 
     IEnumerable<Test> PurchaseTests() {
         yield return TestBuilder.Build("SK1 Purchase Posts", this)
@@ -35,7 +38,7 @@ public partial class TestDriver {
                     this.FailCurrentTest("the purchase was canceled");
                     return;
                 }
-                state(this.PurchaseReplied(logEvent, false) ? Test.TestState.Passed : Test.TestState.Pending);
+                state(this.PurchaseReplied(logEvent, (payload) => this.IsAppleSend(payload, false)) ? Test.TestState.Passed : Test.TestState.Pending);
             })
             .BeforeFinished((Action<Test.TestState> state) => {
                 state(this.testContext.ContainsKey("sk1Seen") ? Test.TestState.Passed : Test.TestState.Failed);
@@ -50,14 +53,14 @@ public partial class TestDriver {
                     this.FailCurrentTest("Unity IAP hasn't fetched " + this.testPurchaseSku);
                     return;
                 }
-                this.testContext["sk2Started"] = true;
+                this.testContext["purchaseStarted"] = true;
                 state(Test.TestState.Passed);
             })
             .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
                 if ("purchase.report_storekit2".Equals(logEvent.EventType)) {
                     this.testContext["sk2Reported"] = true;
                 }
-                state(this.PurchaseReplied(logEvent, true) ? Test.TestState.Passed : Test.TestState.Pending);
+                state(this.PurchaseReplied(logEvent, (payload) => this.IsAppleSend(payload, true)) ? Test.TestState.Passed : Test.TestState.Pending);
             })
             .BeforeFinished((Action<Test.TestState> state) => {
                 state(this.testContext.ContainsKey("sk2Reported") ? Test.TestState.Passed : Test.TestState.Failed);
@@ -65,22 +68,73 @@ public partial class TestDriver {
 #endif
     }
 
-    // From Unity IAP's OnPurchaseFailed: a canceled or failed purchase ends the SK2 test now.
+    // An SK2 report carries the transaction's JWS and an SK1 one doesn't, which is how they differ.
+    bool IsAppleSend(Dictionary<string, object> payload, bool storeKit2) {
+        return payload.ContainsKey("jws_representation") == storeKit2 && this.testPurchaseAppleSku.Equals(payload.GetValueOrDefault("product_id"));
+    }
+#else
+    // Google Play, bought through Unity IAP 5 on a license tester's test card; the runner confirms
+    // Play's sheet ("purchase-sheet"). Teak's own BillingClient sees the purchase and sends it to
+    // /me/purchase with no call from the game. carrot tracks it only when the send has all of
+    // CarrotPurchaseKeys, and replies 200 either way, so the test checks the keys as well.
+    //
+    // Only in the Play app (PLAY_APP=true): Play sells only to that package.
+    const string PlayAppId = "io.teak.sdk.unity.dev";
+    static readonly string[] CarrotPurchaseKeys = { "purchase_token", "product_id", "price_amount_micros", "price_currency_code" };
+
+    IEnumerable<Test> PurchaseTests() {
+        if (!PlayAppId.Equals(UnityEngine.Application.identifier)) {
+            yield break;
+        }
+
+        yield return TestBuilder.Build("Play Purchase Reported", this)
+            .AskRunner("purchase-sheet")
+            .Timeout(240)
+            .WhenStarted((Action<Test.TestState> state) => {
+                if (!this.TryStartTestPurchase(this.testPurchaseSku)) {
+                    this.FailCurrentTest("Unity IAP hasn't fetched " + this.testPurchaseSku);
+                    return;
+                }
+                this.testContext["purchaseStarted"] = true;
+                state(Test.TestState.Passed);
+            })
+            .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
+                state(this.PurchaseReplied(logEvent, this.IsPlaySend) ? Test.TestState.Passed : Test.TestState.Pending);
+            });
+    }
+
+    // This test's send is for the test product, after the test started the purchase. Another product's
+    // is an older order being reported. One missing a key the server needs fails the test.
+    bool IsPlaySend(Dictionary<string, object> payload) {
+        object product = payload.GetValueOrDefault("product_id");
+        if (!this.testContext.ContainsKey("purchaseStarted") || (product != null && !this.testPurchaseSku.Equals(product))) {
+            return false;
+        }
+        string missing = CarrotPurchaseKeys.FirstOrDefault(key => !payload.ContainsKey(key));
+        if (missing != null) {
+            this.FailCurrentTest("the /me/purchase send has no " + missing + ", so the server won't track it");
+            return false;
+        }
+        return true;
+    }
+#endif
+
+    // From Unity IAP's OnPurchaseFailed: a canceled or failed purchase ends a Unity IAP purchase test now.
     void OnTestPurchaseFailed(string reason) {
-        if (this.testContext.ContainsKey("sk2Started")) {
+        if (this.testContext.ContainsKey("purchaseStarted")) {
             this.FailCurrentTest("Unity IAP purchase failed: " + reason);
         }
     }
 
-    // True on the reply to this test's /me/purchase: the send for the test product, with a JWS for an
-    // SK2 report and without one for SK1, then the reply with the same request id.
-    bool PurchaseReplied(TeakLogEvent logEvent, bool storeKit2) {
+    // True on the reply to this test's /me/purchase. isTestsSend picks the send from its payload; the
+    // reply is the one with the same request id.
+    bool PurchaseReplied(TeakLogEvent logEvent, Func<Dictionary<string, object>, bool> isTestsSend) {
         Dictionary<string, object> payload = RequestPayload(logEvent, PurchaseEndpoint);
         if (payload != null) {
-            bool hasJws = payload.ContainsKey("jws_representation");
-            object product = payload.GetValueOrDefault("product_id");
-            UnityEngine.Debug.Log("[Test Driver] purchase send " + product + " jws=" + hasJws + " transaction " + payload.GetValueOrDefault("transaction_identifier"));
-            if (hasJws == storeKit2 && this.testPurchaseAppleSku.Equals(product)) {
+            UnityEngine.Debug.Log("[Test Driver] purchase send " + payload.GetValueOrDefault("product_id") +
+                                  " jws=" + payload.ContainsKey("jws_representation") +
+                                  " transaction " + (payload.GetValueOrDefault("transaction_identifier") ?? payload.GetValueOrDefault("order_id")));
+            if (isTestsSend(payload)) {
                 this.testContext["purchaseRequestId"] = logEvent.EventData.GetValueOrDefault("request_id");
             }
             return false;
