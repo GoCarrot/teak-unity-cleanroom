@@ -183,8 +183,9 @@ def tap_newest_notification(animating_id = nil)
 end
 
 # Platform ids of the app's notifications in the shade, from the system's own list. Unlike logcat's
-# notification.display, it sees a notification Teak posts from a process the runner killed: that
-# process has no Unity yet, and Teak's log lines only reach logcat once the app launches.
+# notification.display, it sees a notification Teak posts from a process a push woke after a kill:
+# Teak holds its log lines until an Activity has configured it, so they only reach logcat once the app
+# launches.
 def posted_notification_ids
   adb('shell', 'dumpsys', 'notification').scan(/NotificationRecord\(\S+ pkg=#{Regexp.escape(PACKAGE)} \S+ id=(-?\d+) /).flatten.uniq
 end
@@ -231,15 +232,17 @@ def alive?(pid)
   adb('shell', 'pidof', PACKAGE).split.include?(pid)
 end
 
-# Turns off whichever of Wi-Fi and mobile data are on, and returns those, for radios_on. adb is over USB,
-# so it keeps working.
-def radios_off
-  on = { 'wifi' => 'wifi_on', 'data' => 'mobile_data' }.select do |_, setting|
+# Which of Wi-Fi and mobile data are on, for radios_off and radios_on.
+def radios_up
+  { 'wifi' => 'wifi_on', 'data' => 'mobile_data' }.select do |_, setting|
     adb('shell', 'settings', 'get', 'global', setting).strip != '0'
   end.keys
-  on.each { |radio| adb('shell', 'svc', radio, 'disable') }
-  say "#{on.join(' and ')} off"
-  on
+end
+
+# adb is over USB, so it keeps working.
+def radios_off(radios)
+  radios.each { |radio| adb('shell', 'svc', radio, 'disable') }
+  say "#{radios.join(' and ')} off"
 end
 
 def radios_on(radios)
@@ -341,8 +344,9 @@ class AndroidDevice
 
   # Restores whichever radios were on, as soon as the block is done.
   def offline(_seconds)
-    on = radios_off
+    on = radios_up
     begin
+      radios_off(on)
       yield
     ensure
       radios_on(on)
@@ -398,7 +402,7 @@ restore_network = lambda do
   radios = offline_lock.synchronize { offline&.radios.tap { offline = nil } }
   radios_on(radios) if radios
 end
-# However the run ends, the device isn't left offline.
+# When the runner exits, the device isn't left offline. A runner that's killed can't do this.
 at_exit do
   restore_network.call
 rescue AdbHung => e
@@ -412,8 +416,10 @@ handle_runner = lambda do |action, args, requested_at, pid|
     # Off until the app asks for it back (`runner online`), once Teak has done what the test watches for.
     # If that ask never comes, it's back after the seconds given, and the test fails on its own.
     seconds = args.to_i
-    radios = radios_off
+    radios = radios_up
+    # Recorded before the cut, so an exit during it still turns them back on.
     offline_lock.synchronize { offline = Offline.new(radios, Time.now + seconds) }
+    radios_off(radios)
     say "offline until the app asks for the network back, or #{seconds}s"
     return
   when 'online'
@@ -450,6 +456,8 @@ handle_runner = lambda do |action, args, requested_at, pid|
     return
   end
 
+  # Taken before the kill, so a push that posts right after it still counts as new.
+  posted = action == 'kill' ? posted_notification_ids : nil
   unless kill_app(pid)
     # A kill that didn't land leaves the test checking an app that was never killed.
     say 'the app is still running after the kill'
@@ -462,7 +470,7 @@ handle_runner = lambda do |action, args, requested_at, pid|
     launch_app(run_id)
     handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
   else
-    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil, posted_notification_ids)
+    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil, posted)
   end
 end
 
@@ -527,10 +535,13 @@ host = Thread.new do
       # After a bare kill, the notification that's to launch the app is tapped once it's in the shade.
       open_kill = pids.handoff? && handoff&.launch_at ? handoff : nil
       new_ids = open_kill ? posted_notification_ids - open_kill.posted : []
-      unless new_ids.empty?
+      # A tap that misses (no row drawn yet) is tried again on the next pass.
+      if !new_ids.empty? && tap_newest_notification
         open_kill.posted |= new_ids
         tapped_from_shade.concat(new_ids)
-        say(tap_newest_notification ? "tapped notification #{new_ids.join(', ')} from the shade" : "notification #{new_ids.join(', ')} posted, none to tap")
+        say "tapped notification #{new_ids.join(', ')} from the shade"
+      elsif !new_ids.empty?
+        say "notification #{new_ids.join(', ')} posted, no row to tap yet"
       end
       window = focused_window
       if window.include?('GrantPermissionsActivity')

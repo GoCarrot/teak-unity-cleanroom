@@ -4,8 +4,8 @@ using System.Collections.Generic;
 #if (UNITY_IOS || UNITY_ANDROID) && !TEAK_NOT_AVAILABLE
 // A rewarded notification, opened from its banner with the app in the background (warm) and with it
 // killed (cold), so the tap launches it. The runner taps it either way: the XCUITest driver on iOS,
-// android-suite on Android. Each checks the claim
-// reply and the launch's attribution, and that both name the same reward.
+// android-suite on Android. Each checks the claim reply and the launch's attribution, and that both
+// name the same reward.
 public partial class TestDriver {
     // On Teak SDK - Dev: carries a reward and a deep link ending in its templatedString.
     const string RewardedNotificationCreative = "test_incentivized_templated";
