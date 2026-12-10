@@ -391,7 +391,7 @@ acting = true
 
 # Does what a test asked for. Runs on the host thread, so it never holds up reading the log.
 handle_runner = lambda do |action, args, requested_at, pid|
-  unless RUNNER_ACTIONS.include?(action)
+  unless KILLING_ACTIONS.include?(action)
     say "no runner action \"#{action}\", the test will time out"
     return
   end
@@ -527,7 +527,7 @@ reader = Thread.new do
         suite.feed(line)
         request = acting && SuiteLog.runner_request(line)
         if request
-          if RUNNER_ACTIONS.include?(request.first)
+          if KILLING_ACTIONS.include?(request.first)
             # Before the host acts, so the coming exit isn't read as the app's own.
             handoff = nil
             pids.handoff!
