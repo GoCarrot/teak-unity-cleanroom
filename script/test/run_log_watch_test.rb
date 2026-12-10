@@ -20,6 +20,15 @@ class RunLogWatchTest < Minitest::Test
     assert watch.blind?
   end
 
+  def test_failures_after_a_reset_dont_count_until_a_good_read
+    watch = RunLogWatch.new(limit: 3)
+    watch.record(true)
+    2.times { watch.record(false) }
+    watch.reset
+    10.times { watch.record(false) }
+    refute watch.blind?
+  end
+
   def test_a_good_read_starts_the_count_over
     watch = RunLogWatch.new(limit: 3)
     watch.record(true)

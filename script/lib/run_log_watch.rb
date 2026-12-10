@@ -28,6 +28,15 @@ class RunLogWatch
 
   # True once LIMIT reads in a row have failed since the last good one.
   def blind?
-    @mutex.synchronize { @read_once && @misses >= @limit }
+    @mutex.synchronize { @misses >= @limit }
+  end
+
+  # Starts over as if nothing had been read: a new build installed over the app hasn't written its log
+  # yet, and its copies fail until it does.
+  def reset
+    @mutex.synchronize do
+      @read_once = false
+      @misses = 0
+    end
   end
 end

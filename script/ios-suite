@@ -172,9 +172,8 @@ class DeviceDestination < Destination
                     deadline: RUN_LOG_COPY_SECONDS)
     took = Time.now - started
     if !status&.success? || took > 5
-      puts format('[ios-suite] run-log copy %s in %.1fs (exit %s) at %s', status&.success? ? 'slow' : 'failed', took,
-                  status&.exitstatus.inspect, Time.now.strftime('%H:%M:%S'))
-      $stdout.flush
+      say format('run-log copy %s in %.1fs (exit %s) at %s', status&.success? ? 'slow' : 'failed', took,
+                 status&.exitstatus.inspect, Time.now.strftime('%H:%M:%S'))
     end
     status&.success? && File.exist?(scratch) ? File.binread(scratch) : nil
   end
@@ -852,6 +851,7 @@ handle_runner = lambda do |action, args, requested_at|
     say "installing #{app} over the running build"
     kill_app.call
     destination.install_over(app)
+    run_log_watch.reset
     app_wait, app_reader = launch_app.call
   when 'purchase-sheet'
     # The sheet stays up until it's answered, so it doesn't matter whether the app or the driver is first.
