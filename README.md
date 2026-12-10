@@ -69,13 +69,13 @@ Resets the cleanroom and configures the build to install the Teak SDK from Teak'
 
 Imports the Teak SDK located in the current directory, and then imports the Prime31 plugin or the UnityIAP plugin and additionally the Facebook SDK plugin.
 
-By default it will import the UnityIAP plugin, the Facebook SDK plugin, and the bundled FirebaseMessaging.unitypackage.
+By default it will import the UnityIAP plugin and the bundled FirebaseMessaging.unitypackage. The Facebook SDK plugin is imported only with `USE_FACEBOOK=true`.
 
 You can control what is used with the following environment variables:
 
 * `USE_UNITY_IAP` with 'true' or 'false' defaults to 'true'
 * `USE_PRIME31` with 'true' or 'false' defaults to 'false'
-* `FACEBOOK_SDK_VERSION` with a specific Facebook SDK for Unity version, defaults to '16.0.1'
+* `FACEBOOK_SDK_VERSION` with a specific Facebook SDK for Unity version, in full (`19.0.0`, not `19.0`), defaults to '19.0.0'
 * `USE_FACEBOOK` with 'true' or 'false' to control if Facebook is in the build, defaults to false
 
 ### config ###
@@ -179,6 +179,8 @@ For each purchase the runner runs the driver's `SandboxSheet/testConfirmPurchase
 
 The store asks for the sandbox account's password from time to time. The driver types it into a prompt that shows "[Environment: Sandbox]" and the account, once per purchase. Without the password, or on any other prompt, it closes the prompt and the test fails, with the reason in the results. A device that isn't signed in gets a plain "Sign in to Apple Account" prompt instead of the sheet, so its purchase tests fail; sign it in first (step 2 above).
 
+A store alert whose only button is OK and that says "[Environment: Sandbox]" keeps the app inactive until it's dismissed, and the suite stalls until the run's time cap (2400s by default, `script/ios-suite --timeout`). The driver taps OK on one, unless it has a text field (a sign-in prompt). On an iPhone 14 Pro Max on iOS 18.7, that has been run against the "You're all set" alert left up after a purchase. A store error alert, "There's no information available for In-App Purchases", was seen once on iOS 26.3.1, reported with the same label and only OK; the driver hasn't been run against one.
+
 On an iPad the runner doesn't offer purchases at all, and the purchase tests are Not run, with the note "not run: iPad purchase (Touch ID)". It checks the device type with `devicectl`. On the iPad mini (A17 Pro) on iPadOS 27.2.1 the sheet asks for Touch ID, which the driver can't give, and the runner treats every iPad the same. Not run still fails the run, as any test that didn't pass does.
 
 The password has to leave no copy behind. xcodebuild stores the environment it was started with: a test run's in its result bundle, a build's in DerivedData's `XCBuildData`. So `rake` takes both variables out of its own environment as the Rakefile loads, and passes them only to `script/ios-suite`, which takes them out of its own before it starts anything and hands the password only to the purchase and sign-in steps. Typed text can also end up in those steps' result bundle and log, and in the driver's DerivedData.
@@ -255,6 +257,8 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
 The runner passes the actions it can do, `kill-relaunch`, `kill` and `purchase-sheet`, and a run id as intent extras on every launch it makes (`--es teak_cleanroom_runner kill-relaunch,kill,purchase-sheet --es teak_cleanroom_run_id <id>`). On Android the app reads these intent extras, not the `TEAK_CLEANROOM_RUNNER` and `TEAK_CLEANROOM_RUN_ID` environment variables iOS uses. The app logs what it read as `[Test Driver] capabilities [...]`, and the runner says so if that isn't what it passed. As on iOS, each run is a new player, and a test whose action the runner didn't pass reports Skipped.
 
 The runner acts on `[Test Driver] runner kill-relaunch [delay]` and `runner kill` as `script/ios-suite` does (see [How a run works](#how-a-run-works)). It kills the app with SIGKILL (`run-as <package> kill -9`), which needs a debuggable build; a development build is one. It doesn't use `am force-stop`, which leaves the package stopped, so no push reaches it until someone launches it. A kill that hasn't taken within 10s fails the test. After a kill, the runner follows the first new process to log a `[Test Driver]` line, and expects `[Test Driver] resumed <test>` from it. After `kill-relaunch`, if no new process logs within 120s of the runner's launch, the run stops as `relaunch_failed`. After a bare `kill`, the runner waits 120s for something else (a notification tap) to launch the app; if nothing has, it launches the app itself, and the same 120s limit then applies.
+
+Upgrade mode works as it does on iOS (see [How a run works](#how-a-run-works)). Build both APKs in the same checkout with `script/android-builds`, so both carry the upgrade test and are signed with that checkout's `debug.keystore`: the older one with `--sdk 4.3.17 --editors <one>`, the newer one with `--sdk 4.3.18.beta1` and the same editor. The newer APK's SDK has to be newer than the older one's; on the same version the upgrade test fails. Then run `script/android-suite --apk <newer> --package io.teak.app.unity.dev --upgrade-from <older>` (the package is in each APK's `build-info.json`), or `UPGRADE_FROM=<older APK> rake test:android`. The run starts on the older APK, and the runner passes `upgrade` to the app along with `kill-relaunch`, `kill` and `purchase-sheet`. When "Upgrade Keeps Teak State" asks for `upgrade`, the runner kills the app, installs `--apk` over it (`pm install -r`, which keeps the app's data), and launches it. That counts as a kill: the new build's process has 120s from the launch to log. If the install fails, the test fails with the installer's output, on the old build.
 
 If the app's process ends, or comes back as a new one, any other way before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. A relaunched app that can't resume, or starts the suite over, stops the run as `restarted`. Either way, and after `relaunch_failed`, the test the run was in is marked Failed. An adb call that hangs for 120s also stops the run. As on iOS, a finished run whose test list doesn't match the app's count fails as `bad_test_list`.
 

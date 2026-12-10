@@ -11,6 +11,9 @@
 # confirmed, on a license tester's test card only (lib/play_sheet.rb). If the app's process ends any
 # other way before the suite completes, the running test is marked Crashed or App exited.
 #
+# With --upgrade-from, the run starts on that older APK, and "runner upgrade" gets --apk installed over
+# it, keeping the app's data, before the app is launched again.
+#
 #   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.app.unity.dev [--serial SERIAL]
 #
 # Needs a development build, which writes Teak's log lines to logcat. Exit status: 0 all passed,
@@ -42,11 +45,10 @@ REDISPLAY_TIMEOUT = 60
 REDISPLAY_OPEN_WAIT = 10
 SYSTEMUI = 'com.android.systemui/.SystemUIService'
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
-# What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the list,
+# What this runner can do when a test asks with "[Test Driver] runner <action>". Each of these kills
+# the app; its next process carries on the suite. The app gets the run's list, plus "purchase-sheet",
 # and the run's id, as intent extras on every launch the runner makes (RunnerConfig.cs).
-RUNNER_ACTIONS = %w[kill-relaunch kill purchase-sheet].freeze
-# The actions that end the app's process; its next process carries on the suite.
-KILLING_ACTIONS = %w[kill-relaunch kill].freeze
+KILLING_ACTIONS = %w[kill-relaunch kill upgrade].freeze
 # How long Play's purchase sheet has to show up and the purchase to go through.
 PURCHASE_SHEET_SECONDS = 90
 # A kill has landed once the process is gone, which takes well under a second.
@@ -58,6 +60,9 @@ options = { timeout: 2400, installer: 'com.android.vending', trials: 5 }
 OptionParser.new do |o|
   o.banner = 'Usage: script/android-suite --apk APK --package NAME [options]'
   o.on('--apk PATH', 'Built APK to install') { |v| options[:apk] = File.expand_path(v) }
+  o.on('--upgrade-from PATH', 'Start on this older APK; a test has the runner install --apk over it') do |v|
+    options[:upgrade_from] = File.expand_path(v)
+  end
   o.on('--package NAME', 'Its package name') { |v| options[:package] = v }
   o.on('--serial SERIAL', 'adb device serial (default: the only one attached)') { |v| options[:serial] = v }
   o.on('--installer NAME', "Installer ref (default #{options[:installer]})") { |v| options[:installer] = v }
@@ -74,9 +79,13 @@ end
 
 usage_error 'missing --apk' unless options[:apk] && File.file?(options[:apk])
 usage_error 'missing --package' unless options[:package]
+usage_error "--upgrade-from isn't a file: #{options[:upgrade_from]}" if options[:upgrade_from] && !File.file?(options[:upgrade_from])
 
 ADB = ['adb', *(options[:serial] ? ['-s', options[:serial]] : [])].freeze
 PACKAGE = options[:package]
+INSTALLER = options[:installer]
+RUNNER_ACTIONS = ((options[:upgrade_from] ? KILLING_ACTIONS : KILLING_ACTIONS - ['upgrade']) +
+                  ['purchase-sheet']).freeze
 
 ADB_TIMEOUT = 120
 
@@ -190,6 +199,31 @@ def wake
   adb('shell', 'wm', 'dismiss-keyguard')
 end
 
+# Installs over whatever is there (-r keeps the app's data), with the installer ref. Play Protect holds
+# an install it doesn't know until someone answers whether to upload the app. The install's output.
+def install_apk(apk)
+  remote_apk = '/data/local/tmp/android-suite.apk'
+  adb('push', apk, remote_apk)
+  installing = Thread.new { adb('shell', 'pm', 'install', '-i', INSTALLER, '-r', remote_apk) }
+  installing.report_on_exception = false
+  until installing.join(2)
+    next unless focused_window.include?('PlayProtectDialogsActivity')
+
+    dont_send = (doc = ui_dump) && REXML::XPath.first(doc, %q{//node[@text="Don't send"]})
+    next unless dont_send
+
+    tap_node(dont_send)
+    say "told Play Protect not to send the app"
+  end
+  installing.value
+ensure
+  adb('shell', 'rm', remote_apk)
+end
+
+def installed?
+  adb('shell', 'pm', 'list', 'packages', PACKAGE).lines.any? { |l| l.strip == "package:#{PACKAGE}" }
+end
+
 def answer_permission_prompt
   doc = ui_dump
   allow = doc && REXML::XPath.first(doc, '//node[@text="Allow"]')
@@ -301,29 +335,15 @@ end
 begin
   # A Unity build restarts the adb server, and calls made before the device is back fail quietly.
   adb('wait-for-device')
-  say 'installing app'
-  remote_apk = '/data/local/tmp/android-suite.apk'
+  first_apk = options[:upgrade_from] || options[:apk]
+  say options[:upgrade_from] ? "installing the build to upgrade from, #{first_apk}" : 'installing app'
   adb('uninstall', PACKAGE)
   # A build signed with another key can't install over the old one, so the uninstall has to have worked.
-  if adb('shell', 'pm', 'list', 'packages', PACKAGE).lines.any? { |l| l.strip == "package:#{PACKAGE}" }
-    stop_before_suite(out_dir, options, :uninstall_failed, "#{PACKAGE} is still installed after adb uninstall")
-  end
-  adb('push', options[:apk], remote_apk)
-  installing = Thread.new { adb('shell', 'pm', 'install', '-i', options[:installer], '-r', remote_apk) }
-  installing.report_on_exception = false
-  # Play Protect holds an install it doesn't know until someone answers whether to upload the app.
-  until installing.join(2)
-    next unless focused_window.include?('PlayProtectDialogsActivity')
-
-    dont_send = (doc = ui_dump) && REXML::XPath.first(doc, %q{//node[@text="Don't send"]})
-    next unless dont_send
-
-    tap_node(dont_send)
-    say "told Play Protect not to send the app"
-  end
-  install = installing.value
-  adb('shell', 'rm', remote_apk)
+  stop_before_suite(out_dir, options, :uninstall_failed, "#{PACKAGE} is still installed after adb uninstall") if installed?
+  install = install_apk(first_apk)
   stop_before_suite(out_dir, options, :install_failed, "install failed: #{install}") unless install.include?('Success')
+  # An older APK with another package installs fine, but it isn't the app --apk upgrades.
+  stop_before_suite(out_dir, options, :install_failed, "#{first_apk} didn't install #{PACKAGE}") unless installed?
 
   adb('logcat', '-c')
 rescue AdbHung => e
@@ -425,11 +445,6 @@ acting = true
 
 # Does what a test asked for. Runs on the host thread, so it never holds up reading the log.
 handle_runner = lambda do |action, args, requested_at, pid|
-  unless RUNNER_ACTIONS.include?(action)
-    say "no runner action \"#{action}\", the test will time out"
-    return
-  end
-
   if action == 'purchase-sheet'
     # The app's test passes on Teak's report of the purchase; this only fails it early.
     reason = confirm_play_purchase(out_dir)
@@ -438,7 +453,14 @@ handle_runner = lambda do |action, args, requested_at, pid|
     return
   end
 
-  if action == 'kill-relaunch'
+  unless KILLING_ACTIONS.include?(action)
+    say "no runner action \"#{action}\", the test will time out"
+    return
+  end
+
+  if action == 'upgrade'
+    say "installing #{options[:apk]} over the running build"
+  elsif action == 'kill-relaunch'
     # An optional delay, counted from the request: a test that backgrounds the app asks for the kill
     # some seconds after. The line is read a second or more late.
     delay = args.to_f
@@ -471,8 +493,15 @@ handle_runner = lambda do |action, args, requested_at, pid|
     return
   end
 
-  if action == 'kill-relaunch'
+  if action == 'upgrade'
+    install = install_apk(options[:apk])
+    # The old build comes back up, so the test fails on its own check rather than a timeout.
+    suite.fail_current("install over the old build failed: #{install.strip}") unless install.include?('Success')
+  end
+
+  if action == 'kill-relaunch' || action == 'upgrade'
     launch_app(run_id)
+    # From here, so a slow install doesn't use up the wait for the app.
     handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
   else
     handoff = Handoff.new(Time.now + RELAUNCH_BY, nil)
