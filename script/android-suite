@@ -7,15 +7,17 @@
 # what the suite can't do itself: the notification permission prompt, tapping each notification
 # Teak displays, and coming back from Settings. A test that logs "[Test Driver] runner kill" or
 # "runner kill-relaunch [delay]" gets the app killed (and, for kill-relaunch, launched again), and the
-# suite carries on in the new process. If the app's process ends any other way before the suite
-# completes, the running test is marked Crashed or App exited.
+# suite carries on in the new process. "runner tap-link <cold|warm> <label>" taps that link on
+# safari-links/suite.html in Chrome, which this script serves to the device over adb reverse; cold kills
+# the app first. If the app's process ends any other way before the suite completes, the running test
+# is marked Crashed or App exited.
 #
 #   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.app.unity.dev [--serial SERIAL]
 #
 # Needs a development build, which writes Teak's log lines to logcat. Exit status: 0 all passed,
-# 1 a test failed, 2 the run didn't finish (install or uninstall failed, crash, exit, timeout,
-# logcat ended, adb hung, bad arguments, the app started the suite over or never came back after a
-# kill) or the test list read doesn't match the app's count.
+# 1 a test failed, 2 the run didn't finish (install or uninstall failed, the link page didn't come
+# up, crash, exit, timeout, logcat ended, adb hung, bad arguments, the app started the suite over or
+# never came back after a kill) or the test list read doesn't match the app's count.
 
 require 'fileutils'
 require 'json'
@@ -42,13 +44,21 @@ SYSTEMUI = 'com.android.systemui/.SystemUIService'
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
 # What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the list,
 # and the run's id, as intent extras on every launch the runner makes (RunnerConfig.cs).
-RUNNER_ACTIONS = %w[kill-relaunch kill].freeze
+RUNNER_ACTIONS = %w[kill-relaunch kill tap-link].freeze
+# The ones that end the app's process. Any other leaves it running, so its exit is still the app's own.
+# A cold tap-link kills too; see kills?.
+KILLING_ACTIONS = %w[kill-relaunch kill].freeze
 # A kill has landed once the process is gone, which takes well under a second.
 KILL_SECONDS = 10
 # After a bare kill, how long the app may stay down before something (a notification tap) launches it.
 RELAUNCH_BY = 120
+# The page the link tests tap, served from this Mac and reached over adb reverse.
+PAGE_DIR = File.join(ROOT, 'safari-links')
+CHROME = 'com.android.chrome'
+# How long a tapped link has to bring the app up: in front for a warm tap, a new process for a cold one.
+TAP_OPEN_WAIT = 30
 
-options = { timeout: 2400, installer: 'com.android.vending', trials: 5 }
+options = { timeout: 2400, installer: 'com.android.vending', trials: 5, port: 8405 }
 OptionParser.new do |o|
   o.banner = 'Usage: script/android-suite --apk APK --package NAME [options]'
   o.on('--apk PATH', 'Built APK to install') { |v| options[:apk] = File.expand_path(v) }
@@ -57,6 +67,7 @@ OptionParser.new do |o|
   o.on('--installer NAME', "Installer ref (default #{options[:installer]})") { |v| options[:installer] = v }
   o.on('--rows LIST', Array, 'Run these device-run rows instead of the suite') { |v| options[:rows] = v.map { |r| Integer(r) } }
   o.on('--trials N', Integer, "Trials per backgrounding row (default #{options[:trials]})") { |v| options[:trials] = v }
+  o.on('--port PORT', Integer, "Port for the link page, on this Mac and the device (default #{options[:port]})") { |v| options[:port] = v }
   o.on('--timeout SECONDS', Integer, "Whole-run cap (default #{options[:timeout]})") { |v| options[:timeout] = v }
   o.on('--out DIR', 'Where logs and results go (default build/android-suite/<time>)') { |v| options[:out] = File.expand_path(v) }
 end.parse!
@@ -221,6 +232,79 @@ def alive?(pid)
   adb('shell', 'pidof', PACKAGE).split.include?(pid)
 end
 
+# Whether a runner request ends the app's process, so the next new process carries the suite on. A
+# cold link tap kills the app first; a warm one leaves it running.
+def kills?(action, args)
+  KILLING_ACTIONS.include?(action) || (action == 'tap-link' && args.to_s.start_with?('cold '))
+end
+
+# Chrome opens a link in the app only once Android lets the app handle its domain. A local build is
+# signed with its checkout's own debug.keystore, which the domain's assetlinks.json doesn't list, so
+# verification fails; approving the domain for the device's user stands in for it. Logs each domain's
+# verification state, and which ones it approved.
+def approve_link_domains
+  states = adb('shell', 'pm', 'get-app-links', PACKAGE)
+           .lines.drop_while { |l| !l.include?('Domain verification state:') }.drop(1)
+           .map { |l| l.match(/\A\s+(\S+): (\S+)\s*\z/) }.take_while(&:itself).to_h(&:captures)
+  states.each { |domain, state| say "link domain #{domain}: #{state}" }
+  unverified = states.reject { |_, state| state == 'verified' }.keys
+  return if unverified.empty?
+
+  adb('shell', 'pm', 'set-app-links-user-selection', '--user', 'cur', '--package', PACKAGE, 'true', *unverified)
+  say "approved #{unverified.join(', ')} for the app on this device"
+end
+
+# webrick isn't in the Gemfile, so the page's server runs outside any bundle this script was started in.
+def unbundled(&block)
+  defined?(Bundler) ? Bundler.with_unbundled_env(&block) : yield
+end
+
+# Serves the link page on this Mac and maps the device's port to it, so Chrome reaches it over USB.
+# The URL, or nil when the page can't be read on this Mac.
+def serve_link_page(port, log_path)
+  pid = unbundled do
+    Process.spawn('ruby', '-run', '-e', 'httpd', PAGE_DIR, '-p', port.to_s, '-b', '127.0.0.1',
+                  out: log_path, err: log_path, pgroup: true)
+  end
+  at_exit do
+    Process.kill('TERM', -pid)
+  rescue Errno::ESRCH
+    nil
+  end
+  url = "http://localhost:#{port}/suite.html"
+  reached = 20.times.any? { system('curl', '-sf', '-o', File::NULL, url) || (sleep(0.5) && false) }
+  return nil unless reached
+
+  adb('reverse', "tcp:#{port}", "tcp:#{port}")
+  at_exit do
+    adb('reverse', '--remove', "tcp:#{port}")
+  rescue AdbHung
+    nil
+  end
+  url
+end
+
+# Opens the link page in Chrome and taps the link labelled label. Nil once tapped, or why it couldn't.
+def tap_link(url, label)
+  wake
+  # One tab for the whole run: Chrome reuses the tab it opened for the same application id.
+  adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url,
+      '--es', 'com.android.browser.application_id', 'android-suite', CHROME)
+  link = nil
+  15.times do
+    sleep 1
+    next unless focused_window.start_with?(CHROME)
+
+    doc = ui_dump
+    link = doc && REXML::XPath.match(doc, '//node').find { |n| [n.attributes['text'], n.attributes['content-desc']].include?(label) }
+    break if link
+  end
+  return "no \"#{label}\" link in Chrome; is Chrome set up on the device?" unless link
+
+  tap_node(link)
+  nil
+end
+
 started_at = Time.now
 out_dir = options[:out] || File.join(ROOT, 'build', 'android-suite', started_at.strftime('%Y%m%d-%H%M%S'))
 FileUtils.mkdir_p(out_dir)
@@ -269,6 +353,7 @@ begin
   install = installing.value
   adb('shell', 'rm', remote_apk)
   stop_before_suite(out_dir, options, :install_failed, "install failed: #{install}") unless install.include?('Success')
+  approve_link_domains
 
   adb('logcat', '-c')
 rescue AdbHung => e
@@ -357,13 +442,26 @@ if options[:rows]
   exit(passed ? 0 : 1)
 end
 
+begin
+  page_url = serve_link_page(options[:port], File.join(out_dir, 'server.log'))
+rescue AdbHung => e
+  stop_before_suite(out_dir, options, :adb_hung, e.message)
+end
+unless page_url
+  stop_before_suite(out_dir, options, :link_page_failed,
+                    "the link page didn't come up on port #{options[:port]}; is webrick installed (gem install webrick)? " \
+                    "See #{File.join(out_dir, 'server.log')}")
+end
+say "link page #{page_url}"
+
 suite = SuiteLog.new
 # Which process the suite is in. A [Test Driver] line from another one means the app died and came
 # back, which would start the suite over, unless the runner killed it for a test.
 pids = SuitePid.new
 # While a kill the runner made is open: when to launch the app if nothing else has (a bare kill), and
 # when to give up on it coming back.
-Handoff = Struct.new(:launch_at, :give_up_at)
+# A missed launch fails the test with note, when there is one.
+Handoff = Struct.new(:launch_at, :give_up_at, :note)
 handoff = nil
 # Off once the run has an outcome, so a late "runner" line can't relaunch the app.
 acting = true
@@ -372,6 +470,22 @@ acting = true
 handle_runner = lambda do |action, args, requested_at, pid|
   unless RUNNER_ACTIONS.include?(action)
     say "no runner action \"#{action}\", the test will time out"
+    return
+  end
+
+  mode, label = args.to_s.split(' ', 2) if action == 'tap-link'
+  if action == 'tap-link' && mode != 'cold'
+    say "tapping \"#{label}\" in Chrome, the app running behind it"
+    if (why = tap_link(page_url, label))
+      say why
+      suite.fail_current(why)
+    end
+    # Chrome isn't left on top for the next test.
+    unless TAP_OPEN_WAIT.times.any? { focused_window.include?(PACKAGE) || (sleep(1) && false) }
+      say "the app isn't in front #{TAP_OPEN_WAIT}s after the tap, bringing it back"
+      suite.fail_current("the tap didn't bring the app to the front") unless why
+      launch_app(run_id)
+    end
     return
   end
 
@@ -387,6 +501,8 @@ handle_runner = lambda do |action, args, requested_at, pid|
       say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
       sleep wait
     end
+  elsif action == 'tap-link'
+    say "killing the app, a tap on \"#{label}\" in Chrome launches it"
   else
     # Something the test does next launches it: a notification it scheduled, tapped.
     say 'killing the app, a notification tap opens it'
@@ -411,6 +527,14 @@ handle_runner = lambda do |action, args, requested_at, pid|
   if action == 'kill-relaunch'
     launch_app(run_id)
     handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
+  elsif action == 'tap-link'
+    why = tap_link(page_url, label)
+    if why
+      say why
+      suite.fail_current(why)
+    end
+    # A tap that didn't launch the app gets it launched, so the test fails on what's missing.
+    handoff = Handoff.new(Time.now + TAP_OPEN_WAIT, nil, why || "the tap didn't launch the app")
   else
     handoff = Handoff.new(Time.now + RELAUNCH_BY, nil)
   end
@@ -497,7 +621,7 @@ reader = Thread.new do
         suite.feed(line)
         request = acting && SuiteLog.runner_request(line)
         if request
-          if RUNNER_ACTIONS.include?(request.first)
+          if kills?(*request.first(2))
             # Before the host acts, so the coming exit isn't read as the app's own.
             handoff = nil
             pids.handoff!
@@ -543,6 +667,7 @@ until outcome
     open_handoff = pids.handoff? ? handoff : nil
     if open_handoff&.launch_at && Time.now >= open_handoff.launch_at
       say 'nothing launched the app after the kill, launching it'
+      suite.fail_current(open_handoff.note) if open_handoff.note
       launch_app(run_id)
       handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
     end
