@@ -38,7 +38,7 @@ public partial class TestDriver {
                     this.FailCurrentTest("the purchase was canceled");
                     return;
                 }
-                state(this.PurchaseReplied(logEvent, false) ? Test.TestState.Passed : Test.TestState.Pending);
+                state(this.PurchaseReplied(logEvent, (payload) => this.IsAppleSend(payload, false)) ? Test.TestState.Passed : Test.TestState.Pending);
             })
             .BeforeFinished((Action<Test.TestState> state) => {
                 state(this.testContext.ContainsKey("sk1Seen") ? Test.TestState.Passed : Test.TestState.Failed);
@@ -60,12 +60,17 @@ public partial class TestDriver {
                 if ("purchase.report_storekit2".Equals(logEvent.EventType)) {
                     this.testContext["sk2Reported"] = true;
                 }
-                state(this.PurchaseReplied(logEvent, true) ? Test.TestState.Passed : Test.TestState.Pending);
+                state(this.PurchaseReplied(logEvent, (payload) => this.IsAppleSend(payload, true)) ? Test.TestState.Passed : Test.TestState.Pending);
             })
             .BeforeFinished((Action<Test.TestState> state) => {
                 state(this.testContext.ContainsKey("sk2Reported") ? Test.TestState.Passed : Test.TestState.Failed);
             });
 #endif
+    }
+
+    // An SK2 report carries the transaction's JWS and an SK1 one doesn't, which is how they differ.
+    bool IsAppleSend(Dictionary<string, object> payload, bool storeKit2) {
+        return payload.ContainsKey("jws_representation") == storeKit2 && this.testPurchaseAppleSku.Equals(payload.GetValueOrDefault("product_id"));
     }
 #else
     // Google Play, bought through Unity IAP 5 on a license tester's test card; the runner confirms
@@ -94,24 +99,23 @@ public partial class TestDriver {
                 state(Test.TestState.Passed);
             })
             .ExpectLogEvent((TeakLogEvent logEvent, Action<Test.TestState> state) => {
-                Dictionary<string, object> payload = RequestPayload(logEvent, PurchaseEndpoint);
-                if (payload != null && this.testContext.ContainsKey("purchaseStarted")) {
-                    object product = payload.GetValueOrDefault("product_id");
-                    UnityEngine.Debug.Log("[Test Driver] purchase send " + product + " order " + payload.GetValueOrDefault("order_id"));
-                    // Another product's send is an older order being reported, not this one.
-                    if (product != null && !this.testPurchaseSku.Equals(product)) {
-                        return;
-                    }
-                    string missing = CarrotPurchaseKeys.FirstOrDefault(key => !payload.ContainsKey(key));
-                    if (missing != null) {
-                        this.FailCurrentTest("the /me/purchase send has no " + missing + ", so the server won't track it");
-                        return;
-                    }
-                    this.testContext["purchaseRequestId"] = logEvent.EventData.GetValueOrDefault("request_id");
-                    return;
-                }
-                state(this.PurchaseReplyLanded(logEvent) ? Test.TestState.Passed : Test.TestState.Pending);
+                state(this.PurchaseReplied(logEvent, this.IsPlaySend) ? Test.TestState.Passed : Test.TestState.Pending);
             });
+    }
+
+    // This test's send is for the test product, after the test started the purchase. Another product's
+    // is an older order being reported. One missing a key the server needs fails the test.
+    bool IsPlaySend(Dictionary<string, object> payload) {
+        object product = payload.GetValueOrDefault("product_id");
+        if (!this.testContext.ContainsKey("purchaseStarted") || (product != null && !this.testPurchaseSku.Equals(product))) {
+            return false;
+        }
+        string missing = CarrotPurchaseKeys.FirstOrDefault(key => !payload.ContainsKey(key));
+        if (missing != null) {
+            this.FailCurrentTest("the /me/purchase send has no " + missing + ", so the server won't track it");
+            return false;
+        }
+        return true;
     }
 #endif
 
@@ -122,26 +126,19 @@ public partial class TestDriver {
         }
     }
 
-#if UNITY_IOS
-    // True on the reply to this test's /me/purchase: the send for the test product, with a JWS for an
-    // SK2 report and without one for SK1, then the reply with the same request id.
-    bool PurchaseReplied(TeakLogEvent logEvent, bool storeKit2) {
+    // True on the reply to this test's /me/purchase. isTestsSend picks the send from its payload; the
+    // reply is the one with the same request id.
+    bool PurchaseReplied(TeakLogEvent logEvent, Func<Dictionary<string, object>, bool> isTestsSend) {
         Dictionary<string, object> payload = RequestPayload(logEvent, PurchaseEndpoint);
         if (payload != null) {
-            bool hasJws = payload.ContainsKey("jws_representation");
-            object product = payload.GetValueOrDefault("product_id");
-            UnityEngine.Debug.Log("[Test Driver] purchase send " + product + " jws=" + hasJws + " transaction " + payload.GetValueOrDefault("transaction_identifier"));
-            if (hasJws == storeKit2 && this.testPurchaseAppleSku.Equals(product)) {
+            UnityEngine.Debug.Log("[Test Driver] purchase send " + payload.GetValueOrDefault("product_id") +
+                                  " jws=" + payload.ContainsKey("jws_representation") +
+                                  " transaction " + (payload.GetValueOrDefault("transaction_identifier") ?? payload.GetValueOrDefault("order_id")));
+            if (isTestsSend(payload)) {
                 this.testContext["purchaseRequestId"] = logEvent.EventData.GetValueOrDefault("request_id");
             }
             return false;
         }
-        return this.PurchaseReplyLanded(logEvent);
-    }
-#endif
-
-    // True on the reply to the /me/purchase send the test picked, by its request id.
-    bool PurchaseReplyLanded(TeakLogEvent logEvent) {
         object requestId = this.testContext.GetValueOrDefault("purchaseRequestId");
         if ("request.reply".Equals(logEvent.EventType) && requestId != null && logEvent.EventData != null &&
             requestId.Equals(logEvent.EventData.GetValueOrDefault("request_id"))) {
