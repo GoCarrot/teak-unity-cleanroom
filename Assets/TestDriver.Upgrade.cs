@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 
-#if UNITY_IOS && !TEAK_NOT_AVAILABLE
-// Upgrade mode (script/ios-suite --upgrade-from <old .app>): the run starts on a build with an older
+#if (UNITY_IOS || UNITY_ANDROID) && !TEAK_NOT_AVAILABLE
+// Upgrade mode (script/ios-suite --upgrade-from <old .app>, script/android-suite --upgrade-from <old APK>): the run starts on a build with an older
 // Teak SDK, and this test has the runner install the new build over it. The new SDK has to report a
 // new version, keep the old install's Teak device id, and get the push token to the server again.
 // It's only in the list when the runner can upgrade, so an ordinary run doesn't skip it.

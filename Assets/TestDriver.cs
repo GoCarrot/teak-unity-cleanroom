@@ -233,7 +233,7 @@ public partial class TestDriver : MonoBehaviour
         }
     }
 
-#if UNITY_IOS
+#if UNITY_IOS || UNITY_ANDROID
     // True once a users.json that carried the push token has been answered, i.e. the server has the
     // token. Tracked here, not on a test, because the token can register during any earlier test.
     // Never reset: the token belongs to the device.
@@ -262,7 +262,7 @@ public partial class TestDriver : MonoBehaviour
             if (teakLogEvent.EventData.TryGetValue("payload", out value)) {
                 payload = value as Dictionary<string, object>;
             }
-            if (payload != null && payload.TryGetValue("apns_push_key", out value) && !string.IsNullOrEmpty(value as string)) {
+            if (payload != null && HasPushKey(payload)) {
                 this.pushTokenRequestIds.Add(requestId);
             }
         } else if ("request.reply".Equals(teakLogEvent.EventType) && this.pushTokenRequestIds.Contains(requestId)) {
@@ -278,6 +278,15 @@ public partial class TestDriver : MonoBehaviour
             this.PushTokenAtServer = true;
             Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "[Test Driver] push token at server");
         }
+    }
+
+    // APNs on iOS; FCM (gcm_push_key) or ADM on Android.
+    static readonly string[] PushKeys = { "apns_push_key", "gcm_push_key", "adm_push_key" };
+    static bool HasPushKey(Dictionary<string, object> payload) {
+        return Array.Exists(PushKeys, key => {
+            object value;
+            return payload.TryGetValue(key, out value) && !string.IsNullOrEmpty(value as string);
+        });
     }
 
     // Completes `state` once the server has the push token, or fails it after the time budget.
@@ -298,11 +307,11 @@ public partial class TestDriver : MonoBehaviour
             state(Test.TestState.Failed);
         }
     }
-#endif // UNITY_IOS
+#endif // UNITY_IOS || UNITY_ANDROID
 
     void OnLogEvent(Dictionary<string, object> logEvent) {
         TeakLogEvent teakLogEvent = new TeakLogEvent(logEvent);
-#if UNITY_IOS
+#if UNITY_IOS || UNITY_ANDROID
         this.TrackPushTokenAtServer(teakLogEvent);
 #endif
         Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "[Test Driver] log {0} -> {1}", teakLogEvent.EventType,

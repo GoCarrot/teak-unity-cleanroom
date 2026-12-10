@@ -1005,8 +1005,9 @@ namespace :test do
   desc 'Run the suite unattended on the attached Android device (ANDROID_SERIAL=<serial> picks one)'
   task :android do
     serial = ENV['ANDROID_SERIAL'] ? ['--serial', ENV['ANDROID_SERIAL']] : []
+    upgrade = ENV['UPGRADE_FROM'] ? ['--upgrade-from', ENV['UPGRADE_FROM']] : []
     sh File.join(PROJECT_PATH, 'script', 'android-suite'), '--apk', File.join(PROJECT_PATH, 'teak-unity-cleanroom.apk'),
-       '--package', PACKAGE_NAME, *serial, verbose: false
+       '--package', PACKAGE_NAME, *serial, *upgrade, verbose: false
   end
 
   task :webgl do
