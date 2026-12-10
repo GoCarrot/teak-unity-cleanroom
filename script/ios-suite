@@ -130,16 +130,14 @@ class DeviceDestination < Destination
     [cmd + [bundle_id], {}]
   end
 
-  # The app's run log, or nil before the app has written it. The copy is read whole each time.
   # devicectl usually answers within a second, but now and then a call never returns: one run-log copy
-  # took 15 minutes. Each call that the runner waits on gets this long, and a kill gets KILL_SECONDS.
+  # took 15 minutes. Each call the runner waits on is stopped after DEVICE_CALL_SECONDS, a run-log copy
+  # after RUN_LOG_COPY_SECONDS (the next poll tries again), and a kill stops trying after KILL_SECONDS.
   DEVICE_CALL_SECONDS = 30
+  RUN_LOG_COPY_SECONDS = 20
   KILL_SECONDS = 60
 
-  # A copy usually takes about a second, but now and then one never returns. It's stopped after
-  # RUN_LOG_COPY_SECONDS so the next poll can try again, rather than leaving the runner blind to the app.
-  RUN_LOG_COPY_SECONDS = 20
-
+  # The app's run log, or nil before the app has written it. The copy is read whole each time.
   def read_run_log(bundle_id, scratch)
     FileUtils.rm_f(scratch)
     _, status = run('xcrun', 'devicectl', 'device', 'copy', 'from', '--device', udid, '--domain-type', 'appDataContainer',
