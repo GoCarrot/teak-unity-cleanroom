@@ -7,7 +7,7 @@ Entry = Struct.new(:name, :status, keyword_init: true)
 
 # Reads TestDriver's log lines into per-test results.
 class SuiteLog
-  attr_reader :entries, :current
+  attr_reader :entries, :current, :restart_error
 
   def initialize
     @entries = []
@@ -26,8 +26,17 @@ class SuiteLog
   end
 
   def feed(line)
+    # After a restart the app's lines describe a second run, not this one.
+    return if @restart_error
+
     case line
+    # A second list once tests have run means the app started the suite over. Taking it would drop the
+    # results so far, so it's kept as an error instead.
     when /\[Test Driver\] tests: (\d+)/
+      if started?
+        @restart_error ||= 'The app started the suite over instead of resuming, so the results so far would be lost.'
+        return
+      end
       @announced = Regexp.last_match(1).to_i
       @entries = []
       @current = nil
@@ -37,11 +46,18 @@ class SuiteLog
       name = Regexp.last_match(1).strip
       @current = @entries.find { |e| e.name == name && e.status.nil? }
       @current.status = 'Running' if @current
-    when /\[Test Driver\] result (.+): (Passed|Failed)/
+    # After a kill the app comes back in the test that asked for it, not at the top of the list.
+    when /\[Test Driver\] resumed (.+)$/
+      name = Regexp.last_match(1).strip
+      @current = @entries.find { |e| e.name == name && e.status == 'Running' }
+    # Skipped counts as not passed: a test the runner couldn't drive didn't show anything.
+    when /\[Test Driver\] result (.+): (Passed|Failed|Skipped)/
       name = Regexp.last_match(1).strip
       entry = @entries.find { |e| e.name == name && (e.status.nil? || e.status == 'Running') }
       entry.status = Regexp.last_match(2) if entry
       @current = nil if entry.equal?(@current)
+    when /\[Test Driver\] (can't resume .*)$/
+      @restart_error ||= "The app #{Regexp.last_match(1)}."
     when /\[Test Driver\] suite complete/
       @complete = true
     end

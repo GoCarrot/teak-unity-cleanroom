@@ -77,17 +77,9 @@ public partial class TestDriver : MonoBehaviour
     }
 #endif
 
-    private static readonly string TestListVersionKey = "TestListVersion";
-    int TestListVersion {
-        get {
-            return 1;
-        }
-    }
-
-    private static readonly string TestListCurrentTestKey = "TestListCurrentTest";
-
     List<Test> testList;
     IEnumerator<Test> testEnumerator;
+    int currentTestIndex = -1;
 
     // When this file exists in the persistent data path the suite doesn't start, so a link opened
     // from outside the app (which can't pass launch options) isn't raced by it.
@@ -96,7 +88,8 @@ public partial class TestDriver : MonoBehaviour
 
     // Per-test watchdog: a test whose completion callback never fires would otherwise stall the
     // whole suite indefinitely. Force-fail after a time budget so the run advances. The longest
-    // legitimate test waits ~15s (numeric/string attributes), so 90s is a wide margin.
+    // legitimate test waits ~15s (numeric/string attributes), so 90s is a wide margin; a test that
+    // needs longer sets its own (TestBuilder.Timeout).
     // NB: qualify UnityEngine.Coroutine — the unqualified `Coroutine` is this project's helper class.
     private const float TestTimeoutSeconds = 90.0f;
     private UnityEngine.Coroutine testTimeoutCoroutine;
@@ -128,6 +121,7 @@ public partial class TestDriver : MonoBehaviour
 #endif
 
     void Awake() {
+        this.OpenRunLog();
 #if !TEAK_NOT_AVAILABLE
         Debug.Log("[Teak Unity Cleanroom] TestDriver Lifecycle: Awake");
         Teak.Instance.RegisterRoute("/test/:data", "Test", "Deep link for automated tests", (Dictionary<string, object> parameters) => {
@@ -168,26 +162,16 @@ public partial class TestDriver : MonoBehaviour
 
         // A device run keeps the suite off the same way, and acts once the user is identified.
         bool deviceRun = this.LoadDeviceRun();
+        bool resumed = false;
         if (deviceRun || File.Exists(Path.Combine(Application.persistentDataPath, LinkModeMarker))) {
             Debug.Log("[Test Driver] link mode, suite not started");
             this.linkMode = true;
             this.testList = new List<Test>();
             this.SetupUI();
+        } else if (this.ResumeSavedTest()) {
+            resumed = true;
         } else {
             this.ResetTests();
-
-            if (PlayerPrefs.GetInt(TestListVersionKey, 0) == this.TestListVersion &&
-                PlayerPrefs.GetString(TestListCurrentTestKey, null) != null) {
-
-                while (this.testEnumerator != null &&
-                       !string.Equals(this.testEnumerator.Current.Name, PlayerPrefs.GetString(TestListCurrentTestKey))) {
-                    // TODO: At some point should maybe serialize the tests out to JSON, with Status and debug info
-                    //       but for now just set it as successful.
-                    this.testEnumerator.Current.Status = Test.TestState.Passed;
-                    this.AdvanceTests(true);
-                }
-                this.SetupUI();
-            }
         }
 
 #if !TEAK_NOT_AVAILABLE
@@ -209,6 +193,10 @@ public partial class TestDriver : MonoBehaviour
         }
 #endif
 #endif // TEAK_NOT_AVAILABLE
+
+        if (resumed) {
+            this.StartResumedTest();
+        }
     }
 
     void OnValidate() {
@@ -578,12 +566,9 @@ public partial class TestDriver : MonoBehaviour
     }
 
     private void AdvanceTests() {
-        this.AdvanceTests(false);
-    }
-
-    private void AdvanceTests(bool doNotSerialize) {
         if (this.testEnumerator == null) {
             this.testEnumerator = this.testList.GetEnumerator();
+            this.currentTestIndex = -1;
         }
 
         this.testContext = new Dictionary<string, object>();
@@ -594,25 +579,20 @@ public partial class TestDriver : MonoBehaviour
         }
 
         if (this.testEnumerator.MoveNext()) {
+            this.currentTestIndex++;
             Test current = this.testEnumerator.Current;
             CrashIfRequested(current.Name);
+            if (current.RequiredCapability != null && !RunnerConfig.Can(current.RequiredCapability)) {
+                // Skip reports a result, which advances to the next test.
+                current.Skip("the runner can't " + current.RequiredCapability);
+                return;
+            }
+            current.OnHandoff = this.HandOff;
             current.Begin();
             this.testTimeoutCoroutine = this.StartCoroutine(this.TestWatchdog(current));
         } else {
             this.testEnumerator = null;
             Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "[Test Driver] suite complete");
-        }
-
-        if (!doNotSerialize) {
-            PlayerPrefs.SetInt(TestListVersionKey, this.TestListVersion);
-
-            if (this.testEnumerator != null) {
-                Test currentTest = this.testEnumerator.Current;
-                PlayerPrefs.SetString(TestListCurrentTestKey, currentTest.Name);
-            } else {
-                PlayerPrefs.SetString(TestListCurrentTestKey, null);
-            }
-            PlayerPrefs.Save();
         }
     }
 
@@ -620,9 +600,10 @@ public partial class TestDriver : MonoBehaviour
     // completion callback can't stall the suite. No-ops if the test already completed or the suite
     // has advanced to a different test.
     private IEnumerator TestWatchdog(Test test) {
-        yield return new WaitForSeconds(TestTimeoutSeconds);
+        float seconds = test.TimeoutSeconds > 0 ? test.TimeoutSeconds : TestTimeoutSeconds;
+        yield return new WaitForSeconds(seconds);
         if (this.testEnumerator != null && this.testEnumerator.Current == test && !test.IsComplete) {
-            Debug.LogError("[Test Driver] Test timed out after " + TestTimeoutSeconds + "s, forcing failure: " + test.Name);
+            Debug.LogError("[Test Driver] Test timed out after " + seconds + "s, forcing failure: " + test.Name);
             test.ForceTimeout();
         }
     }

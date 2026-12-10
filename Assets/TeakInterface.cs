@@ -88,6 +88,10 @@ public class TeakInterface : MonoBehaviour {
         if (string.IsNullOrEmpty(this.TeakUserId)) {
             this.TeakUserId = "unity-not-logged-in";
         }
+        // A runner's run is a new player, so every reward in it can be claimed.
+        if (RunnerConfig.RunId != null) {
+            this.TeakUserId += "-" + RunnerConfig.RunId;
+        }
 
     }
 

@@ -49,6 +49,30 @@ class TestBuilder {
         return this;
     }
 
+    /// <summary>
+    /// Once the test has begun, asks the runner (script/ios-suite) for an action that kills the app,
+    /// e.g. "kill-relaunch", and carries on after the relaunch. Without a runner that can do it, the
+    /// test is skipped.
+    /// </summary>
+    public TestBuilder ResumeAfter(string runnerAction) {
+        test.RunnerAction = runnerAction;
+        test.Relaunches = true;
+        test.RequiredCapability = runnerAction.Split(' ')[0];
+        return this;
+    }
+
+    /// <summary>Runs when the test resumes after the relaunch; see ResumeAfter.</summary>
+    public TestBuilder WhenResumed(Action<Action<Test.TestState>> action) {
+        test.OnResumed = action;
+        return this;
+    }
+
+    /// <summary>Gives the test longer than the suite's default watchdog.</summary>
+    public TestBuilder Timeout(float seconds) {
+        test.TimeoutSeconds = seconds;
+        return this;
+    }
+
     public TestBuilder WhenBackgrounded(Action<Action<Test.TestState>> action) {
         test.OnBackground = action;
         return this;

@@ -5,9 +5,11 @@
 #
 # The Driver UI test (ios-driver/) answers system UI: the notification prompt, "Open in…?" alerts,
 # notification banners and Notification Center, and Settings. This script installs the app fresh,
-# starts the driver, launches the app attached to its console, and reads the TestDriver log lines
-# to build the results. If the app exits before the suite completes, it looks for a crash report
-# and marks the running test Crashed.
+# starts the driver, launches the app attached to its console, and builds the results from the
+# TestDriver lines the app writes to Documents/test-driver.log. It reads that file, not the console,
+# because a test can have the app killed and relaunched (see `runner` below). If the app exits before
+# the suite completes, and nobody asked for it, it looks for a crash report and marks the running test
+# Crashed.
 #
 #   script/ios-suite --app path/to/App.app --device <udid>
 #   script/ios-suite --app path/to/App.app --simulator <udid|booted>
@@ -26,6 +28,10 @@ require_relative 'lib/suite_log'
 ROOT = File.expand_path('..', __dir__)
 DRIVER_PROJECT = File.join(ROOT, 'ios-driver', 'CleanroomDriver.xcodeproj')
 CRASH_AT_ENV = 'TEAK_CLEANROOM_CRASH_AT'
+RUN_LOG = 'test-driver.log'
+# What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the list
+# at launch and skips a test whose action isn't on it.
+RUNNER_ACTIONS = %w[kill-relaunch].freeze
 
 options = { timeout: 2400, crash_at: nil, out: nil, allow_provisioning_updates: false, stop_hold: 60 }
 OptionParser.new do |o|
@@ -103,6 +109,27 @@ class DeviceDestination < Destination
     [cmd + [bundle_id], {}]
   end
 
+  # The app's run log, or nil before the app has written it. The copy is read whole each time.
+  def read_run_log(bundle_id, scratch)
+    FileUtils.rm_f(scratch)
+    _, status = run('xcrun', 'devicectl', 'device', 'copy', 'from', '--device', udid, '--domain-type', 'appDataContainer',
+                    '--domain-identifier', bundle_id, '--source', "Documents/#{RUN_LOG}", '--destination', scratch)
+    status.success? && File.exist?(scratch) ? File.binread(scratch) : nil
+  end
+
+  # SIGKILL, as a force quit would: the app gets no chance to save or send anything.
+  def kill_app(_bundle_id, executable, scratch)
+    json = "#{scratch}.procs.json"
+    run!('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json)
+    procs = JSON.parse(File.read(json)).dig('result', 'runningProcesses') || []
+    procs.select { |p| p['executable'].to_s.end_with?("/#{executable}") }.each do |p|
+      run('xcrun', 'devicectl', 'device', 'process', 'terminate', '--device', udid,
+          '--pid', p['processIdentifier'].to_s, '--kill')
+    end
+  ensure
+    FileUtils.rm_f(json) if json
+  end
+
   # devicectl's console ends with "App terminated due to signal N." when the app dies by a signal.
   def termination_reason(_pid, _since, app_log)
     signal = File.exist?(app_log) && File.read(app_log)[/App terminated due to signal (\d+)\./, 1]
@@ -159,6 +186,25 @@ class SimulatorDestination < Destination
   def launch_command(bundle_id, env)
     child_env = env.to_h { |k, v| ["SIMCTL_CHILD_#{k}", v] }
     [%w[xcrun simctl launch --console-pty --terminate-running-process] + [udid, bundle_id], child_env]
+  end
+
+  # The simulator's container is a directory on this Mac, so the log is read in place.
+  def read_run_log(bundle_id, _scratch)
+    @container ||= begin
+      out, status = run('xcrun', 'simctl', 'get_app_container', udid, bundle_id, 'data')
+      status.success? ? out.strip : nil
+    end
+    path = @container && File.join(@container, 'Documents', RUN_LOG)
+    path && File.exist?(path) ? File.binread(path) : nil
+  end
+
+  # Simulator apps are processes on this Mac, so SIGKILL goes straight to the pid launchd lists.
+  def kill_app(bundle_id, _executable, _scratch)
+    out, = run('xcrun', 'simctl', 'spawn', udid, 'launchctl', 'list')
+    pid = out.lines.find { |l| l.include?("UIKitApplication:#{bundle_id}[") }&.split&.first.to_i
+    Process.kill('KILL', pid) if pid.positive?
+  rescue Errno::ESRCH
+    nil
   end
 
   # How the app's process ended, from the simulator's own log, for when no crash report gets written.
@@ -276,8 +322,30 @@ rescue Errno::ESRCH
   nil
 end
 
+# New lines of the app's run log, polled once a second. Only whole lines are taken, and a file that
+# shrank (a launch that started it over) is read from the top.
+def follow_run_log(destination, bundle_id, scratch, lines)
+  Thread.new do
+    offset = 0
+    loop do
+      data = destination.read_run_log(bundle_id, scratch)
+      if data
+        offset = 0 if data.bytesize < offset
+        chunk = data.byteslice(offset..)
+        last = chunk.rindex("\n")
+        if last
+          chunk.byteslice(0, last + 1).force_encoding('UTF-8').scrub.each_line { |l| lines << l.chomp }
+          offset += last + 1
+        end
+      end
+      sleep 1
+    end
+  end
+end
+
 app = options[:app]
 bundle_id = plist_value(app, 'CFBundleIdentifier') or abort "no CFBundleIdentifier in #{app}"
+executable = plist_value(app, 'CFBundleExecutable') or abort "no CFBundleExecutable in #{app}"
 app_name = plist_value(app, 'CFBundleDisplayName') || plist_value(app, 'CFBundleName')
 destination = Destination.for(options)
 started_at = Time.now
@@ -356,13 +424,17 @@ abort "driver never reported ready, see #{File.join(out_dir, 'driver.log')}" unl
 # App
 suite = SuiteLog.new
 app_pid = nil
-app_env = options[:crash_at] ? { CRASH_AT_ENV => options[:crash_at] } : {}
+# The run id makes the run's player new (the app adds it to its player id), so every reward in the run
+# can be claimed.
+run_id = started_at.strftime('%Y%m%d%H%M%S')
+app_env = { 'TEAK_CLEANROOM_RUNNER' => RUNNER_ACTIONS.join(','), 'TEAK_CLEANROOM_RUN_ID' => run_id }
+app_env[CRASH_AT_ENV] = options[:crash_at] if options[:crash_at]
 launch_cmd, launch_env = destination.launch_command(bundle_id, app_env)
-app_log = File.join(out_dir, 'app.log')
-say "launching app: #{launch_cmd.shelljoin}"
-app_wait, app_reader = spawn_streaming(launch_cmd, launch_env, app_log) do |line|
+say "run #{run_id}, runner actions #{RUNNER_ACTIONS.join(', ')}"
+launches = 0
+app_log = nil
+on_console_line = lambda do |line|
   app_pid ||= Regexp.last_match(1).to_i if line =~ /^#{Regexp.escape(bundle_id)}: (\d+)$/
-  suite.feed(line)
   # Teak splits a log line over 900 characters into TeakMulti chunks. A stop's event_type sits about
   # 725 characters into its first chunk today; if it moves past the split, stops stop counting.
   if stop_hold && line.include?('"event_type":"request.send"')
@@ -387,28 +459,73 @@ app_wait, app_reader = spawn_streaming(launch_cmd, launch_env, app_log) do |line
       write_atomically(stop_hold_path, STOP_HOLD_TESTS.include?(name) ? '1' : '0')
     end
   end
+end
+# Each launch gets its own console log (app.log, app-2.log, ...).
+launch_app = lambda do
+  launches += 1
+  app_pid = nil
+  app_log = File.join(out_dir, launches == 1 ? 'app.log' : "app-#{launches}.log")
+  say "launching app: #{launch_cmd.shelljoin}"
+  wait, reader = spawn_streaming(launch_cmd, launch_env, app_log, &on_console_line)
+  children << wait
+  [wait, reader]
+end
+
+# Off once the run has an outcome, so a late "runner" line can't relaunch the app.
+acting = true
+run_log_lines = Queue.new
+run_log_copy = File.join(out_dir, RUN_LOG)
+follow_run_log(destination, bundle_id, run_log_copy, run_log_lines)
+app_wait, app_reader = launch_app.call
+
+# Does what a test asked for. Runs on this thread, so the app's exit during a kill isn't read as a crash.
+handle_runner = lambda do |action|
+  case action
+  when 'kill-relaunch'
+    say 'killing the app and launching it again'
+    destination.kill_app(bundle_id, executable, run_log_copy)
+    app_wait.join(15)
+    stop(app_wait)
+    app_reader.join(5)
+    app_wait, app_reader = launch_app.call
+  else
+    say "no runner action \"#{action}\", the test will time out"
+  end
+end
+
+handle_run_log_line = lambda do |line|
+  suite.feed(line)
   # A test that needs a link opened from outside the app asks for it by name.
   if line =~ /\[Test Driver\] external open (\S+)/
     url = Regexp.last_match(1)
     say "opening #{url}"
     destination.open_url(url, bundle_id)
   end
-  puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|result|suite complete|crashing)/
+  puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|resumed|result|suite complete|crashing|runner)/
+  handle_runner.call(Regexp.last_match(1)) if acting && line =~ /\[Test Driver\] runner (\S+)/
 end
-children << app_wait
+drain_run_log = lambda do
+  handle_run_log_line.call(run_log_lines.pop) until run_log_lines.empty?
+end
 
 deadline = started_at + options[:timeout]
 outcome = nil
 until outcome
+  drain_run_log.call
   outcome = if suite.complete? then :complete
             elsif options[:crash_at] && suite.started? && suite.entries.none? { |e| e.name == options[:crash_at] }
               :unknown_crash_at
+            elsif suite.restart_error then :restarted
             elsif Time.now >= deadline then :timeout
             elsif !app_wait.alive? then suite.entries.empty? ? :launch_failed : :exited
             elsif !driver_wait.alive? then :driver_exited
             end
   sleep 1 unless outcome
 end
+# The run log trails the console; take what the app wrote before it went.
+acting = false
+sleep 2 unless outcome == :complete
+drain_run_log.call
 app_reader.join(5)
 # The driver could tap a pending notification or leave Settings and relaunch a crashed app.
 stop(driver_wait)
@@ -436,6 +553,7 @@ crashed = !crash.nil? || exit_reason.to_s.include?('SIG')
 interrupted = case outcome
               when :timeout then suite.interrupt('Timed out')
               when :driver_exited then suite.interrupt('No driver')
+              when :restarted then suite.interrupt('Failed')
               when :exited then suite.interrupt(crashed ? 'Crashed' : 'App exited')
               end
 outcome = :bad_test_list if outcome == :complete && suite.list_error
@@ -463,6 +581,8 @@ when :unknown_crash_at
   puts "--crash-at \"#{options[:crash_at]}\" isn't in this build's test list; stopped."
 when :timeout
   puts "Run hit the #{options[:timeout]}s cap during \"#{interrupted&.name}\"."
+when :restarted
+  puts "#{suite.restart_error} Stopped in \"#{interrupted&.name}\"."
 when :driver_exited
   puts "The driver stopped during \"#{interrupted&.name}\", see #{File.join(out_dir, 'driver.log')}."
 when :complete
