@@ -86,7 +86,6 @@ By default it will configure a 'dev' build, you can specify the build type using
 
 * `dev` Development build and Teak credentials for Teak SDK - Dev
 * `prod` Production build and credentials for Teak SDK - Prod
-* `mismatch` A development build with mismatching Firebase credentials
 
 ## build ##
 
