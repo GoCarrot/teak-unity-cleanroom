@@ -545,43 +545,19 @@ end
 
 namespace :facebook do
   task :import do
-    facebook_sdk_version = ENV.fetch('FACEBOOK_SDK_VERSION', '16.0.1')
-    zip_name = if facebook_sdk_version
-                 "facebook-unity-sdk-#{facebook_sdk_version}"
-               else
-                 'FacebookSDK-current'
-               end
-    url = "https://lookaside.facebook.com/developers/resources/?id=#{zip_name}.zip"
+    sdk_name = "facebook-unity-sdk-#{ENV.fetch('FACEBOOK_SDK_VERSION', '19.0.0')}"
+    url = "https://lookaside.facebook.com/developers/resources/?id=#{sdk_name}.zip"
+    tmpdir = Dir.mktmpdir
     begin
-      tmpdir = Dir.mktmpdir
-      sdk_name = nil
       cd tmpdir, verbose: false do
-        sh "curl #{url} -L -o FacebookUnitySDK.zip", verbose: false
-        sh 'unzip FacebookUnitySDK.zip && rm FacebookUnitySDK.zip', verbose: false
-        sdk_name = `ls | head -n 1`.strip
+        sh "curl --fail #{url} -L -o FacebookUnitySDK.zip", verbose: false
+        sh 'unzip -q FacebookUnitySDK.zip && rm FacebookUnitySDK.zip', verbose: false
       end
 
       without_teak_available do
         unity '-importPackage', "#{tmpdir}/#{sdk_name}/FacebookSDK/#{sdk_name}.unitypackage"
       end
     ensure
-      # [
-      #   'Assets/ExternalDependencyManager',
-      #   'Assets/FacebookSDK/Examples',
-      #   'Assets/PlayServicesResolver'
-      # ].each do |dir_to_rm|
-      #   next unless Dir.exist? dir_to_rm
-
-      #   FileUtils.remove_dir(dir_to_rm)
-      #   File.delete("#{dir_to_rm}.meta")
-      # end
-
-      # case facebook_sdk_version
-      # when '7.9.4'
-      #   File.delete(*Dir['Assets/FacebookSDK/Plugins/Android/libs/support-v4-*'])
-      #   File.delete(*Dir['Assets/FacebookSDK/Plugins/Android/libs/support-annotations-*'])
-      # end
-
       FileUtils.remove_entry tmpdir
     end
   end
