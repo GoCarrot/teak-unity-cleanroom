@@ -63,7 +63,7 @@ TAP_OPEN_WAIT = 30
 # asks which to open. The dev app and the dev Play app (PLAY_APP=true) are one Teak app.
 SAME_TEAK_APP = { 'io.teak.app.unity.dev' => 'io.teak.sdk.unity.dev', 'io.teak.sdk.unity.dev' => 'io.teak.app.unity.dev' }.freeze
 
-options = { timeout: 2400, installer: 'com.android.vending', trials: 5, port: 8405 }
+options = { timeout: 2400, installer: 'com.android.vending', trials: 5, port: 8406 }
 OptionParser.new do |o|
   o.banner = 'Usage: script/android-suite --apk APK --package NAME [options]'
   o.on('--apk PATH', 'Built APK to install') { |v| options[:apk] = File.expand_path(v) }
@@ -273,12 +273,13 @@ def serve_link_page(port, log_path)
   end
   at_exit do
     Process.kill('TERM', -pid)
-  rescue Errno::ESRCH
+  rescue SystemCallError # already gone
     nil
   end
   url = "http://localhost:#{port}/suite.html"
   reached = 20.times.any? { system('curl', '-sf', '-o', File::NULL, url) || (sleep(0.5) && false) }
-  return nil unless reached
+  # Another server on the port (script/ios-suite's, say) answers too, but this one has then exited.
+  return nil unless reached && Process.waitpid(pid, Process::WNOHANG).nil?
 
   adb('reverse', "tcp:#{port}", "tcp:#{port}")
   at_exit do
