@@ -96,9 +96,11 @@ class DeviceDestination < Destination
   # list at launch and skips a test whose action isn't on it.
   def runner_actions = %w[kill-relaunch tap-link]
 
-  # Opens the link page in Safari, over whatever is in front.
+  # Opens the link page in Safari, over whatever is in front. True when Safari opened it.
   def open_page(url)
-    run!('xcrun', 'devicectl', 'device', 'process', 'launch', '--device', udid, '--terminate-existing', '--payload-url', url, SAFARI)
+    _, status = run('xcrun', 'devicectl', 'device', 'process', 'launch', '--device', udid, '--terminate-existing',
+                    '--payload-url', url, SAFARI, deadline: DEVICE_CALL_SECONDS)
+    status&.success? || false
   end
 
   def app_running?(_bundle_id, executable, scratch)
@@ -110,9 +112,11 @@ class DeviceDestination < Destination
     @allow_provisioning_updates ? %w[-allowProvisioningUpdates -allowProvisioningDeviceRegistration] : []
   end
 
-  # Opens url in the running app, as a link from another app would.
+  # Opens url in the running app, as a link from another app would. True when devicectl did.
   def open_url(url, bundle_id)
-    run('xcrun', 'devicectl', 'device', 'process', 'launch', '--device', udid, '--payload-url', url, bundle_id)
+    _, status = run('xcrun', 'devicectl', 'device', 'process', 'launch', '--device', udid, '--payload-url', url, bundle_id,
+                    deadline: DEVICE_CALL_SECONDS)
+    status&.success? || false
   end
 
   def reinstall(app, bundle_id)
@@ -127,6 +131,11 @@ class DeviceDestination < Destination
   end
 
   # The app's run log, or nil before the app has written it. The copy is read whole each time.
+  # devicectl usually answers within a second, but now and then a call never returns: one run-log copy
+  # took 15 minutes. Each call that the runner waits on gets this long, and a kill gets KILL_SECONDS.
+  DEVICE_CALL_SECONDS = 30
+  KILL_SECONDS = 60
+
   # A copy usually takes about a second, but now and then one never returns. It's stopped after
   # RUN_LOG_COPY_SECONDS so the next poll can try again, rather than leaving the runner blind to the app.
   RUN_LOG_COPY_SECONDS = 20
@@ -139,25 +148,45 @@ class DeviceDestination < Destination
     status&.success? && File.exist?(scratch) ? File.binread(scratch) : nil
   end
 
-  # SIGKILL, as a force quit would: the app gets no chance to save or send anything.
+  # SIGKILL, as a force quit would: the app gets no chance to save or send anything. True once a fresh
+  # process list shows the app gone, within KILL_SECONDS. It never kills from the last list it got: that
+  # can be an earlier launch's pid, and terminating that fails quietly with the app still up.
   def kill_app(_bundle_id, executable, scratch)
-    pids(executable, scratch).each do |pid|
-      run('xcrun', 'devicectl', 'device', 'process', 'terminate', '--device', udid, '--pid', pid.to_s, '--kill')
+    give_up = Time.now + KILL_SECONDS
+    loop do
+      live = list_pids(executable, scratch)
+      return true if live&.empty?
+      return false if Time.now >= give_up
+
+      live&.each do |pid|
+        run('xcrun', 'devicectl', 'device', 'process', 'terminate', '--device', udid, '--pid', pid.to_s, '--kill',
+            deadline: DEVICE_CALL_SECONDS)
+      end
+      sleep 1
     end
   end
 
   # The app's pids. devicectl fails now and then while its tunnel reconnects; that answers with the last
   # list it got rather than ending the run.
   def pids(executable, scratch)
+    live = list_pids(executable, scratch)
+    return @last_pids = live if live
+
+    warn "devicectl couldn't list processes in #{DEVICE_CALL_SECONDS}s, using the last list"
+    @last_pids || []
+  end
+
+  # The app's pids as devicectl lists them now, or nil when it couldn't.
+  def list_pids(executable, scratch)
     json = "#{scratch}.procs.json"
-    out, status = run('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json,
-                      deadline: 30)
-    unless status&.success?
-      warn "devicectl couldn't list processes, using the last list: #{status ? out.lines.last&.strip : 'no answer in 30s'}"
-      return @last_pids || []
-    end
+    _, status = run('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json,
+                    deadline: DEVICE_CALL_SECONDS)
+    return nil unless status&.success?
+
     procs = JSON.parse(File.read(json)).dig('result', 'runningProcesses') || []
-    @last_pids = procs.select { |p| p['executable'].to_s.end_with?("/#{executable}") }.map { |p| p['processIdentifier'] }
+    procs.select { |p| p['executable'].to_s.end_with?("/#{executable}") }.map { |p| p['processIdentifier'] }
+  rescue JSON::ParserError, SystemCallError
+    nil
   ensure
     FileUtils.rm_f(json)
   end
@@ -214,7 +243,8 @@ class SimulatorDestination < Destination
   end
 
   def open_url(url, _bundle_id)
-    run('xcrun', 'simctl', 'openurl', udid, url)
+    _, status = run('xcrun', 'simctl', 'openurl', udid, url)
+    status.success?
   end
 
   def reinstall(app, bundle_id)
@@ -241,8 +271,9 @@ class SimulatorDestination < Destination
   def kill_app(bundle_id, _executable, _scratch)
     app_pid = pid(bundle_id)
     Process.kill('KILL', app_pid) if app_pid.positive?
+    true
   rescue Errno::ESRCH
-    nil
+    true
   end
 
   # 0 when it isn't running.
@@ -588,14 +619,17 @@ app_alive = lambda do
   running
 end
 
+# True when the app is gone.
 kill_app = lambda do
-  destination.kill_app(bundle_id, executable, run_log_copy)
+  killed = destination.kill_app(bundle_id, executable, run_log_copy)
+  say "the app is still running after the kill" unless killed
   if app_wait
     app_wait.join(15)
     stop(app_wait)
     app_reader.join(5)
   end
   app_wait = nil
+  killed
 end
 
 # Does what a test asked for. Runs on this thread, so the app's exit during a kill isn't read as a crash.
@@ -610,7 +644,7 @@ handle_runner = lambda do |action, args|
     say "tapping \"#{label}\" in Safari, #{mode}"
     stop(driver_wait)
     kill_app.call if mode == 'cold'
-    destination.open_page(page_url)
+    say "couldn't open the link page in Safari" unless destination.open_page(page_url)
     sleep 3
     tapped = run_driver_test.call('testTapLink', 'TEST_RUNNER_CLEANROOM_TAP_LABEL' => label, 'TEST_RUNNER_CLEANROOM_TAP_MODE' => mode)
     say "tap #{tapped ? 'done' : 'failed'}"
@@ -637,7 +671,7 @@ handle_run_log_line = lambda do |line|
   if line =~ /\[Test Driver\] external open (\S+)/
     url = Regexp.last_match(1)
     say "opening #{url}"
-    destination.open_url(url, bundle_id)
+    say "couldn't open #{url}" unless destination.open_url(url, bundle_id)
   end
   puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|resumed|result|suite complete|crashing|runner)/
   handle_runner.call(Regexp.last_match(1), Regexp.last_match(2)) if acting && line =~ /\[Test Driver\] runner (\S+)(?: (.+))?$/
