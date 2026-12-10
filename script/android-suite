@@ -307,11 +307,11 @@ end
 # Where the link page in Chrome drew its links, from its title (safari-links/suite.html sets it):
 # { 'ratio' => device pixels per CSS pixel, 'links' => { label => [x, y] } } in CSS pixels, or nil.
 def link_positions(devtools_port, url)
-  tabs = JSON.parse(Net::HTTP.get(URI("http://localhost:#{devtools_port}/json")))
-  title = tabs.find { |t| t['url'] == url }&.dig('title')
+  body = Net::HTTP.start('localhost', devtools_port, open_timeout: 5, read_timeout: 5) { |http| http.get('/json').body }
+  title = JSON.parse(body).find { |t| t['url'] == url }&.dig('title')
   json = title && CGI.unescapeHTML(title)[/\{.*\}/]
   json && JSON.parse(json)
-rescue SystemCallError, IOError, JSON::ParserError
+rescue SystemCallError, IOError, Timeout::Error, JSON::ParserError
   nil
 end
 
