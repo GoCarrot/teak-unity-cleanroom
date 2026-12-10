@@ -699,6 +699,9 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
             tests.InsertRange(tests.FindIndex(t => t.Name == "Profile Sequence Increments") + 1, this.SuiteRowTests());
             tests.InsertRange(tests.FindIndex(t => t.Name == "Trigger SDK Exception (Sentry breadcrumbs)"), this.PurchaseTests());
 #endif
+#if UNITY_ANDROID && !UNITY_EDITOR && !TEAK_NOT_AVAILABLE && UNITY_PURCHASING_V5 && !AMAZON
+            tests.InsertRange(tests.FindIndex(t => t.Name == "Trigger SDK Exception (Sentry breadcrumbs)"), this.PurchaseTests());
+#endif
             return tests;
         }
     }

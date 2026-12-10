@@ -7,7 +7,8 @@
 # what the suite can't do itself: the notification permission prompt, tapping each notification
 # Teak displays, and coming back from Settings. A test that logs "[Test Driver] runner kill" or
 # "runner kill-relaunch [delay]" gets the app killed (and, for kill-relaunch, launched again), and the
-# suite carries on in the new process. If the app's process ends any other way before the suite
+# suite carries on in the new process. "runner purchase-sheet" gets Google Play's purchase sheet
+# confirmed, on a license tester's test card only (lib/play_sheet.rb). If the app's process ends any other way before the suite
 # completes, the running test is marked Crashed or App exited.
 #
 #   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.app.unity.dev [--serial SERIAL]
@@ -24,6 +25,7 @@ require 'optparse'
 require 'rexml/document'
 require 'time'
 require_relative 'lib/device_rows'
+require_relative 'lib/play_sheet'
 require_relative 'lib/suite_log'
 require_relative 'lib/suite_pid'
 
@@ -42,7 +44,11 @@ SYSTEMUI = 'com.android.systemui/.SystemUIService'
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
 # What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the list,
 # and the run's id, as intent extras on every launch the runner makes (RunnerConfig.cs).
-RUNNER_ACTIONS = %w[kill-relaunch kill].freeze
+RUNNER_ACTIONS = %w[kill-relaunch kill purchase-sheet].freeze
+# The actions that end the app's process; its next process carries on the suite.
+KILLING_ACTIONS = %w[kill-relaunch kill].freeze
+# How long Play's purchase sheet has to show up and the purchase to go through.
+PURCHASE_SHEET_SECONDS = 90
 # A kill has landed once the process is gone, which takes well under a second.
 KILL_SECONDS = 10
 # After a bare kill, how long the app may stay down before something (a notification tap) launches it.
@@ -202,6 +208,52 @@ end
 # SIGKILL, as the system or a swipe away would. Not am force-stop: that leaves the package stopped,
 # and a stopped package gets no pushes until someone launches it. run-as needs a debuggable build,
 # which a development build is. True once the process is gone.
+# Confirms Play's purchase sheet for a test purchase: switches to the always-approves test card, taps
+# Buy, and closes the Play Points offer after. Saves a screenshot of the sheet it bought on. Returns
+# nil once it has bought, or why it didn't, after backing out of any Play screen.
+def confirm_play_purchase(out_dir)
+  deadline = Time.now + PURCHASE_SHEET_SECONDS
+  bought = false
+  switches = 0
+  last = 'no Play screen'
+  while Time.now < deadline
+    doc = ui_dump
+    state, arg = doc ? PlaySheet.read(doc) : [:wait]
+    case state
+    when :buy
+      adb('shell', 'screencap', '-p', '/sdcard/android-suite-sheet.png')
+      adb('pull', '/sdcard/android-suite-sheet.png', File.join(out_dir, 'purchase-sheet.png'))
+      tap_node(arg)
+      bought = true
+    when :switch
+      return back_out("the sheet stayed on #{arg.attributes['text']}") if (switches += 1) > 2
+
+      tap_node(arg)
+    when :methods
+      return back_out("no \"#{PlaySheet::TEST_CARD}\" among the payment methods") unless arg
+
+      tap_node(arg)
+    when :done
+      arg ? tap_node(arg) : adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+      return nil
+    when :refuse
+      return back_out(arg)
+    when :none
+      # Without the Play Points offer, the sheet just closes once paid.
+      return nil if bought
+    when :other
+      last = arg.join(' | ')
+    end
+    sleep 1
+  end
+  back_out(bought ? "Play didn't finish the purchase in #{PURCHASE_SHEET_SECONDS}s: #{last}" : "no Play purchase sheet in #{PURCHASE_SHEET_SECONDS}s (#{last})")
+end
+
+def back_out(reason)
+  adb('shell', 'input', 'keyevent', 'KEYCODE_BACK') if (doc = ui_dump) && PlaySheet.read(doc).first != :none
+  reason
+end
+
 def kill_app(pid)
   # Silent when it works; anything it prints says why it didn't ("package not debuggable").
   said = adb('shell', 'run-as', PACKAGE, 'kill', '-9', pid).strip
@@ -375,6 +427,14 @@ handle_runner = lambda do |action, args, requested_at, pid|
     return
   end
 
+  if action == 'purchase-sheet'
+    # The app's test passes on Teak's report of the purchase; this only fails it early.
+    reason = confirm_play_purchase(out_dir)
+    say(reason ? "didn't buy: #{reason}" : 'bought on the Play test card')
+    suite.fail_current(reason) if reason
+    return
+  end
+
   if action == 'kill-relaunch'
     # An optional delay, counted from the request: a test that backgrounds the app asks for the kill
     # some seconds after. The line is read a second or more late.
@@ -497,7 +557,7 @@ reader = Thread.new do
         suite.feed(line)
         request = acting && SuiteLog.runner_request(line)
         if request
-          if RUNNER_ACTIONS.include?(request.first)
+          if KILLING_ACTIONS.include?(request.first)
             # Before the host acts, so the coming exit isn't read as the app's own.
             handoff = nil
             pids.handoff!

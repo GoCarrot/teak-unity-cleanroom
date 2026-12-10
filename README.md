@@ -247,17 +247,31 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
   * The test needs a Teak SDK with the animated re-display change. 4.3.17 doesn't have it, and teak-unity 4.3-stable still pins Android 4.3.17. [The steps one green run used to build one](https://linear.app/teakio/issue/C-2586#comment-cf9f7505) are on C-2586.
   * It needs the `test_animated_small` push on Teak SDK - Dev to arrive animated, which takes that app's `android_11_suppress_animated_notifications` feature turned off. With it on, the push isn't animated and there's nothing to re-display.
   * Below Android 12 (API 31), the test's own cutoff, it skips itself and reports Passed without testing anything.
+* "Play Purchase Reported" buys `io.teak.app.sku.dollar` through Google Play, and only runs in a `PLAY_APP=true` build. A default build doesn't list it, so check that the run's header and `results.json` name `io.teak.sdk.unity.dev` when the purchase should be covered. See [A Play test purchase](#a-play-test-purchase).
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
 ### How an Android run works ###
 
-The runner passes the actions it can do, `kill-relaunch` and `kill`, and a run id as intent extras on every launch it makes (`--es teak_cleanroom_runner kill-relaunch,kill --es teak_cleanroom_run_id <id>`). On Android the app reads these intent extras, not the `TEAK_CLEANROOM_RUNNER` and `TEAK_CLEANROOM_RUN_ID` environment variables iOS uses. The app logs what it read as `[Test Driver] capabilities [...]`, and the runner says so if that isn't what it passed. As on iOS, each run is a new player, and a test whose action the runner didn't pass reports Skipped.
+The runner passes the actions it can do, `kill-relaunch`, `kill` and `purchase-sheet`, and a run id as intent extras on every launch it makes (`--es teak_cleanroom_runner kill-relaunch,kill,purchase-sheet --es teak_cleanroom_run_id <id>`). On Android the app reads these intent extras, not the `TEAK_CLEANROOM_RUNNER` and `TEAK_CLEANROOM_RUN_ID` environment variables iOS uses. The app logs what it read as `[Test Driver] capabilities [...]`, and the runner says so if that isn't what it passed. As on iOS, each run is a new player, and a test whose action the runner didn't pass reports Skipped.
 
 The runner acts on `[Test Driver] runner kill-relaunch [delay]` and `runner kill` as `script/ios-suite` does (see [How a run works](#how-a-run-works)). It kills the app with SIGKILL (`run-as <package> kill -9`), which needs a debuggable build; a development build is one. It doesn't use `am force-stop`, which leaves the package stopped, so no push reaches it until someone launches it. A kill that hasn't taken within 10s fails the test. After a kill, the runner follows the first new process to log a `[Test Driver]` line, and expects `[Test Driver] resumed <test>` from it. After `kill-relaunch`, if no new process logs within 120s of the runner's launch, the run stops as `relaunch_failed`. After a bare `kill`, the runner waits 120s for something else (a notification tap) to launch the app; if nothing has, it launches the app itself, and the same 120s limit then applies.
 
 If the app's process ends, or comes back as a new one, any other way before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. A relaunched app that can't resume, or starts the suite over, stops the run as `restarted`. Either way, and after `relaunch_failed`, the test the run was in is marked Failed. An adb call that hangs for 120s also stops the run. As on iOS, a finished run whose test list doesn't match the app's count fails as `bad_test_list`.
 
 `rake test:android` fails whenever the run doesn't pass, whether a test failed or the run didn't finish. The printed table (or, when the run stopped before the suite started, its message) and `results.json`'s `outcome` say which. Logcat and `results.json` go to `build/android-suite/<time>/`. `script/android-suite --help` has the options; the comment at the top of the script lists its exit statuses.
+
+### A Play test purchase ###
+
+"Play Purchase Reported" starts a purchase of `io.teak.app.sku.dollar` through Unity IAP 5 and asks for `purchase-sheet`. Teak's own billing client sees the purchase and sends it to `/me/purchase`. The test passes on the reply to that send, which has to carry `purchase_token`, `product_id`, `price_amount_micros` and `price_currency_code`: without all four the server replies 200 but doesn't record the purchase, and the test fails naming the missing one.
+
+It needs a `PLAY_APP=true` build and a license tester signed in on the device (teak.devices@gmail.com on the Pixel). Play charges a tester nothing.
+
+For `purchase-sheet` the runner reads Play's screens with `uiautomator` (`script/lib/play_sheet.rb`) for up to 90s:
+
+* It taps Buy only on a sheet that shows "This is a test order, you will not be charged." with "Test card, always approves" picked, and saves that sheet as `purchase-sheet.png` in the run's directory.
+* The sheet opens on the tester's last payment method. If that's another test card, such as "Slow test card, approves after a few minutes", the runner picks "Test card, always approves" first.
+* After paying, Play offers Google Play Points; the runner taps "Not now".
+* On anything else (no test-order notice, a card that isn't a test card, "already owned", no sheet within 90s) it taps nothing, backs out, and fails the test with what it saw.
 
 ### The animated test creative ###
 
