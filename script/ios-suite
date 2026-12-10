@@ -27,6 +27,7 @@ require 'socket'
 require 'time'
 require 'tmpdir'
 require_relative 'lib/deadline'
+require_relative 'lib/run_log_watch'
 require_relative 'lib/secret_scan'
 require_relative 'lib/suite_log'
 
@@ -165,9 +166,16 @@ class DeviceDestination < Destination
   # The app's run log, or nil before the app has written it. The copy is read whole each time.
   def read_run_log(bundle_id, scratch)
     FileUtils.rm_f(scratch)
+    started = Time.now
     _, status = run('xcrun', 'devicectl', 'device', 'copy', 'from', '--device', udid, '--domain-type', 'appDataContainer',
                     '--domain-identifier', bundle_id, '--source', "Documents/#{RUN_LOG}", '--destination', scratch,
                     deadline: RUN_LOG_COPY_SECONDS)
+    took = Time.now - started
+    if !status&.success? || took > 5
+      puts format('[ios-suite] run-log copy %s in %.1fs (exit %s) at %s', status&.success? ? 'slow' : 'failed', took,
+                  status&.exitstatus.inspect, Time.now.strftime('%H:%M:%S'))
+      $stdout.flush
+    end
     status&.success? && File.exist?(scratch) ? File.binread(scratch) : nil
   end
 
@@ -452,11 +460,12 @@ end
 
 # New lines of the app's run log, polled once a second. Only whole lines are taken, and a file that
 # shrank (a launch that started it over) is read from the top.
-def follow_run_log(destination, bundle_id, scratch, lines)
+def follow_run_log(destination, bundle_id, scratch, lines, watch)
   Thread.new do
     offset = 0
     loop do
       data = destination.read_run_log(bundle_id, scratch)
+      watch.record(!data.nil?)
       if data
         offset = 0 if data.bytesize < offset
         chunk = data.byteslice(offset..)
@@ -745,7 +754,8 @@ end
 acting = true
 run_log_lines = Queue.new
 run_log_copy = File.join(out_dir, RUN_LOG)
-follow_run_log(destination, bundle_id, run_log_copy, run_log_lines)
+run_log_watch = RunLogWatch.new
+follow_run_log(destination, bundle_id, run_log_copy, run_log_lines, run_log_watch)
 app_wait, app_reader = launch_app.call
 
 # After a cold tap the app was launched from outside, with no console to watch, so whether it's still
@@ -934,6 +944,7 @@ until outcome
               :unknown_crash_at
             elsif suite.restart_error then :restarted
             elsif Time.now >= deadline then :timeout
+            elsif run_log_watch.blind? then :device_unresponsive
             elsif !app_alive.call then suite.entries.empty? ? :launch_failed : :exited
             elsif !driver_wait.alive? then :driver_exited
             end
@@ -969,6 +980,7 @@ stop(app_wait)
 crashed = !crash.nil? || exit_reason.to_s.include?('SIG')
 interrupted = case outcome
               when :timeout then suite.interrupt('Timed out')
+              when :device_unresponsive then suite.interrupt('No device')
               when :driver_exited then suite.interrupt('No driver')
               when :restarted then suite.interrupt('Failed')
               when :exited then suite.interrupt(crashed ? 'Crashed' : 'App exited')
@@ -999,6 +1011,9 @@ when :unknown_crash_at
   puts "--crash-at \"#{options[:crash_at]}\" isn't in this build's test list; stopped."
 when :timeout
   puts "Run hit the #{options[:timeout]}s cap during \"#{interrupted&.name}\"."
+when :device_unresponsive
+  puts "Stopped during \"#{interrupted&.name}\": device file service not answering, " \
+       "#{run_log_watch.misses} run-log copies in a row failed. The runner can't see the app's requests."
 when :restarted
   puts "#{suite.restart_error} Stopped in \"#{interrupted&.name}\"."
 when :driver_exited
