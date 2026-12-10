@@ -263,7 +263,7 @@ On `runner tap-link <cold|warm> <label>` the runner opens `safari-links/suite.ht
 A cold tap kills the app first, and the link launches it. A warm tap is made over the running app. A tap fails its test when:
 
 * this run's page server doesn't come up on this Mac (another server on the port, or no `webrick`): the run stops as `link_page_failed`.
-* the link isn't found in Chrome within about 15s: the note is "is Chrome set up on the device?". Chrome has to be past its first-run screens, which the runner can't get through.
+* the link isn't found in Chrome within about 15s: the note is "is Chrome set up on the device?". Chrome has to be past its first-run screens, which the runner can't get through. It also taps below Chrome's toolbar, so it expects the address bar at the top (Chrome's default), not the bottom.
 * cold, no new process logs within 30s: the runner launches the app.
 * warm, the app isn't in front within 30s: the runner brings it back.
 

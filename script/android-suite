@@ -655,8 +655,9 @@ handle_runner = lambda do |action, args, requested_at, pid|
       say why
       suite.fail_current(why)
     end
-    # A tap that didn't launch the app gets it launched, so the test fails on what's missing.
-    handoff = Handoff.new(Time.now + TAP_OPEN_WAIT, nil, why || "the tap didn't launch the app")
+    # A tap that didn't launch the app gets it launched, so the test fails on what's missing. A failed
+    # tap has already failed it.
+    handoff = Handoff.new(Time.now + TAP_OPEN_WAIT, nil, why ? nil : "the tap didn't launch the app")
   else
     handoff = Handoff.new(Time.now + RELAUNCH_BY, nil)
   end
