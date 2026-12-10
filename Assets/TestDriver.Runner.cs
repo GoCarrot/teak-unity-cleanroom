@@ -8,11 +8,12 @@ using System.IO;
 using MiniJSON.Teak;
 #endif
 
-// What passes between the suite and its host runner (script/ios-suite).
+// What passes between the suite and its host runner (script/ios-suite, script/android-suite).
 //
-// The runner reads the app's "[Test Driver]" lines from Documents/test-driver.log, not the console:
-// after a kill the app comes back from a tap, with no console attached. The file starts over each
-// launch unless the launch resumes a test.
+// script/ios-suite reads the app's "[Test Driver]" lines from Documents/test-driver.log, not the
+// console: after a kill the app comes back from a tap, with no console attached. The file starts over
+// each launch unless the launch resumes a test. script/android-suite reads them from logcat, which
+// every process of the app writes to.
 //
 // A test that needs the runner to act logs
 //
