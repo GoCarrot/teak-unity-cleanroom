@@ -32,7 +32,8 @@ final class Driver: XCTestCase {
     /// Notification Center's hierarchy goes in the log once, the first time no way to open a cell works.
     private var dumpedNotificationCenter = false
 
-    /// Alert buttons the driver taps, in preference order. Anything else is logged, not tapped.
+    /// Alert buttons the driver taps, in preference order. Past these it only taps OK on a sandbox store
+    /// notice (see isSandboxNotice). Anything else is logged, not tapped.
     private let acceptButtons = ["Allow", "Open"]
 
     func testDrive() throws {
@@ -381,7 +382,23 @@ final class Driver: XCTestCase {
                 return tapCenter(of: button)
             }
         }
+        if isSandboxNotice(alert) {
+            log("tap alert \"\(alert.label)\" -> OK")
+            return tapCenter(of: alert.buttons.firstMatch)
+        }
         return false
+    }
+
+    /// A store alert with only OK that says "[Environment: Sandbox]", such as a sandbox purchase error
+    /// or "You're all set". Left up, it keeps the app inactive, and Unity on iOS doesn't run while
+    /// inactive, so the suite stalls. The sandbox text sits in one of the alert's static texts, not its
+    /// label, so it's found by query. An alert with a text field (a sign-in prompt) never matches.
+    private func isSandboxNotice(_ alert: XCUIElement) -> Bool {
+        let buttons = alert.buttons.allElementsBoundByIndex
+        guard buttons.count == 1, buttons[0].label.caseInsensitiveCompare("OK") == .orderedSame else { return false }
+        guard !alert.textFields.firstMatch.exists, !alert.secureTextFields.firstMatch.exists else { return false }
+        return alert.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "[Environment: Sandbox]")).firstMatch.exists
     }
 
     // MARK: - Notifications

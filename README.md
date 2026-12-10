@@ -69,13 +69,13 @@ Resets the cleanroom and configures the build to install the Teak SDK from Teak'
 
 Imports the Teak SDK located in the current directory, and then imports the Prime31 plugin or the UnityIAP plugin and additionally the Facebook SDK plugin.
 
-By default it will import the UnityIAP plugin, the Facebook SDK plugin, and the bundled FirebaseMessaging.unitypackage.
+By default it will import the UnityIAP plugin and the bundled FirebaseMessaging.unitypackage. The Facebook SDK plugin is imported only with `USE_FACEBOOK=true`.
 
 You can control what is used with the following environment variables:
 
 * `USE_UNITY_IAP` with 'true' or 'false' defaults to 'true'
 * `USE_PRIME31` with 'true' or 'false' defaults to 'false'
-* `FACEBOOK_SDK_VERSION` with a specific Facebook SDK for Unity version, defaults to '16.0.1'
+* `FACEBOOK_SDK_VERSION` with a specific Facebook SDK for Unity version, in full (`19.0.0`, not `19.0`), defaults to '19.0.0'
 * `USE_FACEBOOK` with 'true' or 'false' to control if Facebook is in the build, defaults to false
 
 ### config ###
@@ -86,7 +86,6 @@ By default it will configure a 'dev' build, you can specify the build type using
 
 * `dev` Development build and Teak credentials for Teak SDK - Dev
 * `prod` Production build and credentials for Teak SDK - Prod
-* `mismatch` A development build with mismatching Firebase credentials
 
 ## build ##
 
@@ -101,7 +100,10 @@ For Android the following environment variables are available:
 
 * `USE_IL2CPP_ON_ANDROID` with 'true' or 'false' defaults to 'true' (IL2CPP + arm64-v8a; set 'false' for a Mono/armeabi-v7a build)
 * `TARGET_API` to set the targetSdkLevel for Android, defaults to 36
+* `PLAY_APP=true` builds as `io.teak.sdk.unity.dev`, the dev app on Google Play, so test purchases work. Needs a license tester account on the device
 * `ANDROID_MINIFY=true` builds a release APK minified by R8. It stays debuggable, so the runners can read Teak's log
+
+Play finds in-app products by the app's package, so only a `PLAY_APP=true` build can buy. It's still a debuggable, debug-signed APK: Play lets a license tester buy in a sideloaded build. iOS, Amazon and WebGL builds refuse `PLAY_APP`.
 
 `MANAGED_STRIPPING=high` (or `low`, `medium`) overrides the managed code stripping level for one Android or iOS build.
 
@@ -176,6 +178,8 @@ Setup, once per device and per shell:
 For each purchase the runner runs the driver's `SandboxSheet/testConfirmPurchaseSheet`. It taps Purchase only on a sheet that shows "Sandbox", "You will not be charged" and the sandbox account, which is the sheet seen on an iPhone 14 Pro Max on iOS 18.7. On a sheet without all three, as on another iOS version that words it differently, it taps nothing and the test fails with the reason. The driver checks for the account on the sheet and never logs it.
 
 The store asks for the sandbox account's password from time to time. The driver types it into a prompt that shows "[Environment: Sandbox]" and the account, once per purchase. Without the password, or on any other prompt, it closes the prompt and the test fails, with the reason in the results. A device that isn't signed in gets a plain "Sign in to Apple Account" prompt instead of the sheet, so its purchase tests fail; sign it in first (step 2 above).
+
+A store alert whose only button is OK and that says "[Environment: Sandbox]" keeps the app inactive until it's dismissed, and the suite stalls until the run's time cap (2400s by default, `script/ios-suite --timeout`). The driver taps OK on one, unless it has a text field (a sign-in prompt). On an iPhone 14 Pro Max on iOS 18.7, that has been run against the "You're all set" alert left up after a purchase. A store error alert, "There's no information available for In-App Purchases", was seen once on iOS 26.3.1, reported with the same label and only OK; the driver hasn't been run against one.
 
 On an iPad the runner doesn't offer purchases at all, and the purchase tests are Not run, with the note "not run: iPad purchase (Touch ID)". It checks the device type with `devicectl`. On the iPad mini (A17 Pro) on iPadOS 27.2.1 the sheet asks for Touch ID, which the driver can't give, and the runner treats every iPad the same. Not run still fails the run, as any test that didn't pass does.
 

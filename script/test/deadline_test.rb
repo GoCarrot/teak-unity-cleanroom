@@ -11,6 +11,14 @@ class DeadlineTest < Minitest::Test
     assert status.success?
   end
 
+  def test_a_streamed_command_prints_each_line_and_still_returns_it
+    out = status = nil
+    printed, = capture_io { out, status = capture_with_deadline({}, ['sh', '-c', 'echo one; echo two'], nil, stream: true) }
+    assert_equal "one\ntwo\n", printed
+    assert_equal "one\ntwo\n", out
+    assert status.success?
+  end
+
   # The child is stuck the way a one-shot xcodebuild is when the device stops answering.
   def test_a_command_past_its_deadline_is_stopped_with_its_children
     started = Time.now
