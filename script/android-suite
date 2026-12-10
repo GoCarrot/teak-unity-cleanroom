@@ -182,6 +182,13 @@ def tap_newest_notification(animating_id = nil)
   end
 end
 
+# Platform ids of the app's notifications in the shade, from the system's own list. Unlike logcat's
+# notification.display, it sees a notification Teak posts from a process the runner killed: that
+# process has no Unity yet, and Teak's log lines only reach logcat once the app launches.
+def posted_notification_ids
+  adb('shell', 'dumpsys', 'notification').scan(/NotificationRecord\(\S+ pkg=#{Regexp.escape(PACKAGE)} \S+ id=(-?\d+) /).flatten.uniq
+end
+
 def wake
   adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
   adb('shell', 'wm', 'dismiss-keyguard')
@@ -376,8 +383,9 @@ suite = SuiteLog.new
 # back, which would start the suite over, unless the runner killed it for a test.
 pids = SuitePid.new
 # While a kill the runner made is open: when to launch the app if nothing else has (a bare kill), and
-# when to give up on it coming back.
-Handoff = Struct.new(:launch_at, :give_up_at)
+# when to give up on it coming back. For a bare kill, the app's notifications already in the shade, so
+# the one the test scheduled is the one that's new.
+Handoff = Struct.new(:launch_at, :give_up_at, :posted)
 handoff = nil
 # Off once the run has an outcome, so a late "runner" line can't relaunch the app.
 acting = true
@@ -454,7 +462,7 @@ handle_runner = lambda do |action, args, requested_at, pid|
     launch_app(run_id)
     handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
   else
-    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil)
+    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil, posted_notification_ids)
   end
 end
 
@@ -463,12 +471,17 @@ host_events = Queue.new
 # Platform ids of notifications whose layouts Android removed as too large. Such a notification
 # doesn't animate, and SystemUI still lists its row.
 stripped = []
+# Platform ids tapped from the shade after a bare kill. Their notification.display lines reach logcat
+# once the app is up, and aren't tapped again.
+tapped_from_shade = []
 host = Thread.new do
   away_since = nil
   loop do
     event = host_events.pop(timeout: 2)
     case event
-    in [:display, id]
+    in [:display, _, platform_id] if tapped_from_shade.include?(platform_id)
+      nil
+    in [:display, id, _]
       say(tap_newest_notification ? "tapped notification #{id}" : "notification #{id} displayed, none to tap")
     in [:redisplay, id, platform_id, test]
       # SLEEP and WAKEUP are one-way; POWER toggles, and the screen may already be off.
@@ -511,6 +524,14 @@ host = Thread.new do
     in [:runner, action, args, requested_at, pid]
       handle_runner.call(action, args, requested_at, pid)
     in nil
+      # After a bare kill, the notification that's to launch the app is tapped once it's in the shade.
+      open_kill = pids.handoff? && handoff&.launch_at ? handoff : nil
+      new_ids = open_kill ? posted_notification_ids - open_kill.posted : []
+      unless new_ids.empty?
+        open_kill.posted |= new_ids
+        tapped_from_shade.concat(new_ids)
+        say(tap_newest_notification ? "tapped notification #{new_ids.join(', ')} from the shade" : "notification #{new_ids.join(', ')} posted, none to tap")
+      end
       window = focused_window
       if window.include?('GrantPermissionsActivity')
         say 'answered the permission prompt' if answer_permission_prompt
@@ -555,7 +576,8 @@ reader = Thread.new do
       if line.include?('"event_type":"notification.display"')
         id = line[/"teakNotifId":"?(\d+)/, 1]
         test = suite.current
-        host_events << (REDISPLAY_TESTS.include?(test&.name) ? [:redisplay, id, line[/"platformId":(-?\d+)/, 1], test] : [:display, id])
+        platform_id = line[/"platformId":(-?\d+)/, 1]
+        host_events << (REDISPLAY_TESTS.include?(test&.name) ? [:redisplay, id, platform_id, test] : [:display, id, platform_id])
       elsif line.include?('"event_type":"notification.animation.redisplay"')
         host_events << [:redisplayed, line[/"teakNotifId":"?(\d+)/, 1], line[/"platformId":(-?\d+)/, 1]]
       elsif line.include?('Removed too large RemoteViews') && line.include?("pkg: #{PACKAGE} ")
@@ -589,6 +611,8 @@ until outcome
     open_handoff = pids.handoff? ? handoff : nil
     if open_handoff&.launch_at && Time.now >= open_handoff.launch_at
       say 'nothing launched the app after the kill, launching it'
+      # The test then can't show what launched the app, so it can't pass on what happens after.
+      suite.fail_current("nothing launched the app in #{RELAUNCH_BY}s after the kill, so the runner did")
       launch_app(run_id)
       handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
     end
