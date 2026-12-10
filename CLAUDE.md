@@ -14,6 +14,8 @@ Generates `debug.keystore` on first run — no KMS or aws-vault needed. Swap `pa
 
 The "Test Purchase" button lives in Unity's `SurfaceView`, so `uiautomator` can't see it. The `/purchase/:sku` route starts the same purchase (Unity IAP 4 and 5). If the product hasn't been fetched yet, the purchase starts as soon as it is.
 
-`adb shell am start -a android.intent.action.VIEW -d 'teak<appId>:///purchase/io.teak.app.sku.dollar' io.teak.app.unity.dev`
+Play only sells to the Play app, so build with `PLAY_APP=true` (package `io.teak.sdk.unity.dev`) and use a license tester account on the device.
 
-`<appId>` is `teak_app_id` for the build type in the `Rakefile` (`613659812345256` for `dev`); the package is `io.teak.app.unity.dev` for `dev`. Cold start: `adb shell am force-stop io.teak.app.unity.dev` first. Already running: run it as is. Play's purchase sheet is native UI and shows in a `uiautomator` dump; logcat gets a `[TestDriver-UnityIAP] Purchase link:` line. If an earlier order on the test account was never consumed, Play shows "already owned" instead of the sheet.
+`adb shell am start -a android.intent.action.VIEW -d 'teak<appId>:///purchase/io.teak.app.sku.dollar' io.teak.sdk.unity.dev`
+
+`<appId>` is `teak_app_id` for the build type in the `Rakefile` (`613659812345256` for `dev`). Cold start: `adb shell am force-stop io.teak.sdk.unity.dev` first. Already running: run it as is. Play's purchase sheet is native UI and shows in a `uiautomator` dump; logcat gets a `[TestDriver-UnityIAP] Purchase link:` line. If an earlier order on the test account was never consumed, Play shows "already owned" instead of the sheet.

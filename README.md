@@ -101,6 +101,7 @@ For Android the following environment variables are available:
 
 * `USE_IL2CPP_ON_ANDROID` with 'true' or 'false' defaults to 'true' (IL2CPP + arm64-v8a; set 'false' for a Mono/armeabi-v7a build)
 * `TARGET_API` to set the targetSdkLevel for Android, defaults to 36
+* `PLAY_APP=true` builds the app as `io.teak.sdk.unity.dev`, the dev app on Google Play, so Play purchases work in it. Play sells only to the Play app's package; a default `io.teak.app.unity.dev` build gets "The item you were attempting to purchase could not be found". The build is still a debuggable, debug-signed APK: Play lets a license tester buy in a sideloaded build. Google Play builds only; iOS, Amazon and WebGL builds refuse it
 * `ANDROID_MINIFY=true` builds a release APK minified by R8. It stays debuggable, so the runners can read Teak's log
 
 `MANAGED_STRIPPING=high` (or `low`, `medium`) overrides the managed code stripping level for one Android or iOS build.
