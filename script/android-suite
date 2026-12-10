@@ -19,8 +19,10 @@
 # up, crash, exit, timeout, logcat ended, adb hung, bad arguments, the app started the suite over or
 # never came back after a kill) or the test list read doesn't match the app's count.
 
+require 'cgi'
 require 'fileutils'
 require 'json'
+require 'net/http'
 require 'open3'
 require 'optparse'
 require 'rexml/document'
@@ -284,25 +286,60 @@ def serve_link_page(port, log_path)
   url
 end
 
+# Chrome's DevTools socket on the device, forwarded to a free port on this Mac. Its /json list gives
+# each tab's URL and title, which is how the runner reads where the link page drew its links.
+def forward_devtools
+  port = adb('forward', 'tcp:0', 'localabstract:chrome_devtools_remote').strip
+  return nil unless port.match?(/\A\d+\z/)
+
+  at_exit do
+    adb('forward', '--remove', "tcp:#{port}")
+  rescue AdbHung
+    nil
+  end
+  port
+end
+
+# Where the link page in Chrome drew its links, from its title (safari-links/suite.html sets it):
+# { 'ratio' => device pixels per CSS pixel, 'links' => { label => [x, y] } } in CSS pixels, or nil.
+def link_positions(devtools_port, url)
+  tabs = JSON.parse(Net::HTTP.get(URI("http://localhost:#{devtools_port}/json")))
+  title = tabs.find { |t| t['url'] == url }&.dig('title')
+  json = title && CGI.unescapeHTML(title)[/\{.*\}/]
+  json && JSON.parse(json)
+rescue SystemCallError, IOError, JSON::ParserError
+  nil
+end
+
 # Opens the link page in Chrome and taps the link labelled label. Nil once tapped, or why it couldn't.
-def tap_link(url, label)
+# Chrome keeps the page itself out of uiautomator's dump, so the link's place comes from the page, and
+# where the page starts on screen from the bottom of Chrome's toolbar.
+def tap_link(page_url, devtools_port, label)
+  return "can't reach Chrome's DevTools socket" unless devtools_port
+
   wake
-  # One tab for the whole run: Chrome reuses the tab it opened for the same application id.
+  # A fresh URL each time, so the page loads and sets its title again. Chrome reuses the tab it opened
+  # for the same application id.
+  url = "#{page_url}?t=#{(Time.now.to_f * 1000).to_i}"
   adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url,
       '--es', 'com.android.browser.application_id', 'android-suite', CHROME)
-  link = nil
   15.times do
     sleep 1
     next unless focused_window.start_with?(CHROME)
 
-    doc = ui_dump
-    link = doc && REXML::XPath.match(doc, '//node').find { |n| [n.attributes['text'], n.attributes['content-desc']].include?(label) }
-    break if link
-  end
-  return "no \"#{label}\" link in Chrome; is Chrome set up on the device?" unless link
+    positions = link_positions(devtools_port, url)
+    at = positions&.dig('links', label)
+    next unless at
 
-  tap_node(link)
-  nil
+    toolbar = (doc = ui_dump) && REXML::XPath.first(doc, %(//node[@resource-id="#{CHROME}:id/control_container"]))
+    next unless toolbar
+
+    _, _, _, top = toolbar.attributes['bounds'].scan(/\d+/).map(&:to_i)
+    ratio = positions['ratio'].to_f
+    adb('shell', 'input', 'tap', (at[0] * ratio).round.to_s, (top + (at[1] * ratio)).round.to_s)
+    return nil
+  end
+  "no \"#{label}\" link found in Chrome; is Chrome set up on the device?"
 end
 
 started_at = Time.now
@@ -453,6 +490,8 @@ unless page_url
                     "See #{File.join(out_dir, 'server.log')}")
 end
 say "link page #{page_url}"
+devtools_port = forward_devtools
+say "Chrome's DevTools socket isn't there, so the link tests will fail" unless devtools_port
 
 suite = SuiteLog.new
 # Which process the suite is in. A [Test Driver] line from another one means the app died and came
@@ -476,7 +515,7 @@ handle_runner = lambda do |action, args, requested_at, pid|
   mode, label = args.to_s.split(' ', 2) if action == 'tap-link'
   if action == 'tap-link' && mode != 'cold'
     say "tapping \"#{label}\" in Chrome, the app running behind it"
-    if (why = tap_link(page_url, label))
+    if (why = tap_link(page_url, devtools_port, label))
       say why
       suite.fail_current(why)
     end
@@ -528,7 +567,7 @@ handle_runner = lambda do |action, args, requested_at, pid|
     launch_app(run_id)
     handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
   elsif action == 'tap-link'
-    why = tap_link(page_url, label)
+    why = tap_link(page_url, devtools_port, label)
     if why
       say why
       suite.fail_current(why)
