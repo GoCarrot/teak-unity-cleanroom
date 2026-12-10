@@ -154,6 +154,8 @@ The runner reads the suite's results from `Documents/test-driver.log` in the app
 
 A test that needs the runner to do something logs `[Test Driver] runner <action>` after saving its place. With `kill-relaunch` the runner kills the app (SIGKILL) and launches it again; the app logs `[Test Driver] resumed <test>` and carries on in that test, without running the ones before it again. The runner passes the actions it can do at launch (`TEAK_CLEANROOM_RUNNER`). A test whose action isn't among them, which includes every one when the app is run by hand, reports Skipped, and a Skipped test fails the run.
 
+On a device the runner also serves `safari-links/suite.html` from this Mac (port 8405, `--port` and `--host` as in `script/safari-links`), and the link tests ask for `tap-link`: the runner stops the driver, kills the app first for a cold tap, opens the page in Safari, runs the driver's `testTapLink`, and starts the driver again. Both links on the page carry the reward of the "Rewarded Test Link" on Teak SDK - Dev, so the run's first claim is granted and the rest are already claimed. A simulator run skips the link tests, so it fails.
+
 Each run is a new player: the runner passes a run id (`TEAK_CLEANROOM_RUN_ID`), and the app adds it to its player id, so every reward in the run can be claimed.
 
 If the app dies before the suite finishes, the run stops, the test it died in is marked Crashed, and the crash report path and faulting frames are printed. The rest are marked Not run. If no report can be found, it prints the signal the app died from instead (from the device console, or the simulator's log). `CRASH_AT="<test name>"` makes a debug build crash just before that test, to check this works.

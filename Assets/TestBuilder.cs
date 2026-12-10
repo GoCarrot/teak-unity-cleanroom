@@ -61,6 +61,16 @@ class TestBuilder {
         return this;
     }
 
+    /// <summary>
+    /// Once the test has begun, asks the runner for an action that leaves the app running, e.g.
+    /// "tap-link warm <label>". Without a runner that can do it, the test is skipped.
+    /// </summary>
+    public TestBuilder AskRunner(string runnerAction) {
+        test.RunnerAction = runnerAction;
+        test.RequiredCapability = runnerAction.Split(' ')[0];
+        return this;
+    }
+
     /// <summary>Runs when the test resumes after the relaunch; see ResumeAfter.</summary>
     public TestBuilder WhenResumed(Action<Action<Test.TestState>> action) {
         test.OnResumed = action;

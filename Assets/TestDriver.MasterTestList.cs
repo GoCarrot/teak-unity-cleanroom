@@ -44,7 +44,7 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
 
     List<Test> MasterTestList {
         get {
-            return new List<Test> {
+            List<Test> tests = new List<Test> {
 #if !TEAK_NOT_AVAILABLE
 
 #   if TEAK_4_2_OR_NEWER
@@ -687,6 +687,10 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                     })
 #endif // !TEAK_NOT_AVAILABLE
             };
+#if UNITY_IOS && !TEAK_NOT_AVAILABLE
+            tests.InsertRange(tests.FindIndex(t => t.Name == "Resume After Kill") + 1, this.LinkTests());
+#endif
+            return tests;
         }
     }
 
