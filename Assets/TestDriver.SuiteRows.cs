@@ -13,10 +13,11 @@ public partial class TestDriver {
 
     // Carrot's settings give /me/profile this retry ladder. Teak moves each retry by up to its jitter,
     // 2.0s by default, and the app sees each send when Unity delivers the log event. That delivery runs
-    // late after the app has been in the background (0.9s once on an iPad), so the first two rungs allow
-    // the jitter plus 1.5s either way. The last rung is the wait the network comes back in, with the app
-    // in the background, so how late it lands measures Unity more than Teak: it only has to come no
-    // earlier than the jitter allows, and before the fallback restore. That still tells 2, 10 and 30 apart.
+    // late after the app has been in the background (0.9s once on an iPad), so each rung allows the jitter
+    // plus 1.5s for that. The first two are held to that either way. The last rung is the wait the
+    // network comes back in, with the app in the background, so how late it lands measures Unity more
+    // than Teak: it only has to come no earlier than the allowance below 30s, and before the fallback
+    // restore. That still tells 2, 10 and 30 apart.
     static readonly double[] ProfileRetryLadder = { 2, 10, 30 };
     const double RetryJitter = 2.0;
     const double RungTolerance = RetryJitter + 1.5;
@@ -180,7 +181,7 @@ public partial class TestDriver {
             UnityEngine.Debug.Log("[Test Driver] offline rung " + (i + 1) + " " + delay.ToString("F2", CultureInfo.InvariantCulture) + "s, wanted " + ProfileRetryLadder[i] + "s");
             bool lastRung = i == ProfileRetryLadder.Length - 1;
             bool inRange = lastRung
-                           ? delay >= ProfileRetryLadder[i] - RetryJitter && delay <= OfflineFallbackSeconds
+                           ? delay >= ProfileRetryLadder[i] - RungTolerance && delay <= OfflineFallbackSeconds
                            : Math.Abs(delay - ProfileRetryLadder[i]) <= RungTolerance;
             if (!inRange) {
                 problems.Add("rung " + (i + 1) + " was " + delay.ToString("F2", CultureInfo.InvariantCulture) + "s, wanted " + ProfileRetryLadder[i] + "s");
