@@ -77,8 +77,9 @@ class Destination
     out
   end
 
-  def run(*cmd)
-    Open3.capture2e(*cmd)
+  # With a deadline, a call that hasn't returned by then is stopped and comes back with a nil status.
+  def run(*cmd, deadline: nil)
+    deadline ? capture_with_deadline({}, cmd, deadline) : Open3.capture2e(*cmd)
   end
 end
 
@@ -126,11 +127,16 @@ class DeviceDestination < Destination
   end
 
   # The app's run log, or nil before the app has written it. The copy is read whole each time.
+  # A copy usually takes about a second, but now and then one never returns. It's stopped after
+  # RUN_LOG_COPY_SECONDS so the next poll can try again, rather than leaving the runner blind to the app.
+  RUN_LOG_COPY_SECONDS = 20
+
   def read_run_log(bundle_id, scratch)
     FileUtils.rm_f(scratch)
     _, status = run('xcrun', 'devicectl', 'device', 'copy', 'from', '--device', udid, '--domain-type', 'appDataContainer',
-                    '--domain-identifier', bundle_id, '--source', "Documents/#{RUN_LOG}", '--destination', scratch)
-    status.success? && File.exist?(scratch) ? File.binread(scratch) : nil
+                    '--domain-identifier', bundle_id, '--source', "Documents/#{RUN_LOG}", '--destination', scratch,
+                    deadline: RUN_LOG_COPY_SECONDS)
+    status&.success? && File.exist?(scratch) ? File.binread(scratch) : nil
   end
 
   # SIGKILL, as a force quit would: the app gets no chance to save or send anything.
@@ -144,9 +150,10 @@ class DeviceDestination < Destination
   # list it got rather than ending the run.
   def pids(executable, scratch)
     json = "#{scratch}.procs.json"
-    out, status = run('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json)
-    unless status.success?
-      warn "devicectl couldn't list processes, using the last list: #{out.lines.last&.strip}"
+    out, status = run('xcrun', 'devicectl', 'device', 'info', 'processes', '--device', udid, '--json-output', json,
+                      deadline: 30)
+    unless status&.success?
+      warn "devicectl couldn't list processes, using the last list: #{status ? out.lines.last&.strip : 'no answer in 30s'}"
       return @last_pids || []
     end
     procs = JSON.parse(File.read(json)).dig('result', 'runningProcesses') || []
