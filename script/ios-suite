@@ -625,7 +625,11 @@ end
 # True when the app is gone.
 kill_app = lambda do
   killed = destination.kill_app(bundle_id, executable, run_log_copy)
-  say "the app is still running after the kill" unless killed
+  # A kill that didn't land leaves the test checking an app that was never killed.
+  unless killed
+    say 'the app is still running after the kill'
+    suite.fail_current("couldn't kill the app")
+  end
   if app_wait
     app_wait.join(15)
     stop(app_wait)
@@ -696,7 +700,10 @@ handle_runner = lambda do |action, args, requested_at|
     say "tapping \"#{label}\" in Safari, #{mode}"
     stop(driver_wait)
     kill_app.call if mode == 'cold'
-    say "couldn't open the link page in Safari" unless destination.open_page(page_url)
+    unless destination.open_page(page_url)
+      say "couldn't open the link page in Safari"
+      suite.fail_current("couldn't open the link page in Safari")
+    end
     sleep 3
     tapped = run_driver_test.call('testTapLink', 'TEST_RUNNER_CLEANROOM_TAP_LABEL' => label, 'TEST_RUNNER_CLEANROOM_TAP_MODE' => mode)
     say "tap #{tapped ? 'done' : 'failed'}"
@@ -723,7 +730,10 @@ handle_run_log_line = lambda do |line|
   if line =~ /\[Test Driver\] external open (\S+)/
     url = Regexp.last_match(1)
     say "opening #{url}"
-    say "couldn't open #{url}" unless destination.open_url(url, bundle_id)
+    unless destination.open_url(url, bundle_id)
+      say "couldn't open #{url}"
+      suite.fail_current("couldn't open #{url}")
+    end
   end
   puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|resumed|result|suite complete|crashing|runner)/
   request = acting && SuiteLog.runner_request(line)
