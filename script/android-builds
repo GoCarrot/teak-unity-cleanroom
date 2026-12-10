@@ -18,9 +18,6 @@ require_relative 'lib/unity_editors'
 
 ROOT = File.expand_path('..', __dir__)
 APK = File.join(ROOT, 'teak-unity-cleanroom.apk')
-# Kept by rake clean, so every APK, whichever editor or SDK built it, has the same signing key and
-# one can be installed over another.
-KEYSTORE = File.join(ROOT, 'debug.keystore')
 
 options = { editors_dir: UnityEditors::DIR, editors: nil, sdk: nil, out: nil }
 OptionParser.new do |o|
@@ -57,7 +54,8 @@ def rake(env, *tasks, log:) = EditorBuilds.rake('android-builds', env, *tasks, l
 # The APK is read with the build tools and JDK of the editor that built it.
 def android_tool(editor_home, name, *args)
   android = File.join(editor_home, 'PlaybackEngines', 'AndroidPlayer')
-  tool = Dir.glob(File.join(android, 'SDK', 'build-tools', '*', name)).max
+  tool = Dir.glob(File.join(android, 'SDK', 'build-tools', '*', name))
+            .max_by { |path| Gem::Version.new(File.basename(File.dirname(path))) }
   return '' unless tool
 
   Open3.capture2e({ 'JAVA_HOME' => File.join(android, 'OpenJDK') }, tool, *args).first
@@ -85,8 +83,15 @@ editors.each do |unity|
     FileUtils.mkdir_p(dest)
     apk = File.join(dest, File.basename(APK))
     FileUtils.cp(APK, apk)
+    package = package_name(env['UNITY_HOME'], apk)
+    cert = signing_cert(env['UNITY_HOME'], apk)
+    # Without both, the android-suite line and the different-keys check would be wrong without saying so.
+    unless package && cert
+      say "#{unity}: couldn't read the #{package ? 'signing cert' : 'package'} from #{apk}"
+      exit 1
+    end
     info = { cleanroom_sha: sha, unity: unity, teak_sdk: teak, build_type: ENV.fetch('BUILD_TYPE', 'dev'),
-             package: package_name(env['UNITY_HOME'], apk), signing_cert_sha256: signing_cert(env['UNITY_HOME'], apk), built_at: Time.now.iso8601, apk: apk }
+             package: package, signing_cert_sha256: cert, built_at: Time.now.iso8601, apk: apk }
     File.write(File.join(dest, 'build-info.json'), "#{JSON.pretty_generate(info)}\n")
     built << info
     say "#{unity}: built (Teak #{teak})"
