@@ -86,7 +86,6 @@ By default it will configure a 'dev' build, you can specify the build type using
 
 * `dev` Development build and Teak credentials for Teak SDK - Dev
 * `prod` Production build and credentials for Teak SDK - Prod
-* `mismatch` A development build with mismatching Firebase credentials
 
 ## build ##
 
@@ -101,7 +100,10 @@ For Android the following environment variables are available:
 
 * `USE_IL2CPP_ON_ANDROID` with 'true' or 'false' defaults to 'true' (IL2CPP + arm64-v8a; set 'false' for a Mono/armeabi-v7a build)
 * `TARGET_API` to set the targetSdkLevel for Android, defaults to 36
+* `PLAY_APP=true` builds as `io.teak.sdk.unity.dev`, the dev app on Google Play, so test purchases work. Needs a license tester account on the device
 * `ANDROID_MINIFY=true` builds a release APK minified by R8. It stays debuggable, so the runners can read Teak's log
+
+Play finds in-app products by the app's package, so only a `PLAY_APP=true` build can buy. It's still a debuggable, debug-signed APK: Play lets a license tester buy in a sideloaded build. iOS, Amazon and WebGL builds refuse `PLAY_APP`.
 
 `MANAGED_STRIPPING=high` (or `low`, `medium`) overrides the managed code stripping level for one Android or iOS build.
 

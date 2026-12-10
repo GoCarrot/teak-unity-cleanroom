@@ -92,10 +92,12 @@ TEAK_CREDENTIALS = {
     adm_key: 'eyJhbGciOiJSU0EtU0hBMjU2IiwidmVyIjoiMSJ9.eyJ2ZXIiOiIzIiwiZW5kcG9pbnRzIjp7ImF1dGh6IjoiaHR0cHM6Ly93d3cuYW1hem9uLmNvbS9hcC9vYSIsInRva2VuRXhjaGFuZ2UiOiJodHRwczovL2FwaS5hbWF6b24uY29tL2F1dGgvbzIvdG9rZW4ifSwiY2xpZW50SWQiOiJhbXpuMS5hcHBsaWNhdGlvbi1vYTItY2xpZW50LmE0NGU4Yzc5ODQ3ODQ3ODE4NzU1ZWU4YjliNDI2ZDgyIiwiYXBwRmFtaWx5SWQiOiJhbXpuMS5hcHBsaWNhdGlvbi43OGUwMmEwZGM5ZGI0ZTRhODRiNmUyYTk5NWY3NDhmMCIsImlzcyI6IkFtYXpvbiIsInR5cGUiOiJBUElLZXkiLCJwa2ciOiJpby50ZWFrLmFwcC51bml0eS5wcm9kIiwiYXBwVmFyaWFudElkIjoiYW16bjEuYXBwbGljYXRpb24tY2xpZW50LjJiMzA2ODM2Yjk3MzRmYjNhZTA0NzVhYWM0ZmFjZTVjIiwidHJ1c3RQb29sIjpudWxsLCJhcHBzaWdTaGEyNTYiOiJGQjoxMTo3NjowQToxRDo1Nzo3QjpBMjo4RDpGNjpERDo4NDpDODo2NzpGNzpFMTozRjpEQjo3NToyQjoyRTpCQzozNjo3NTo5QTo2Qjo5MDo3MDpDNjowQzo5QTpBOCIsImFwcHNpZyI6IjQ1OkI1OjVEOkM0OjI5OjNFOjREOjc5OjAwOkUwOjg0OjZGOjQ5OkRCOjZCOjgwIiwiYXBwSWQiOiJhbXpuMS5hcHBsaWNhdGlvbi1jbGllbnQuMmIzMDY4MzZiOTczNGZiM2FlMDQ3NWFhYzRmYWNlNWMiLCJpZCI6IjY4MjFhZWIyLWQ1Y2UtNDVjOS1hMDUyLTBhOWYwMGJkNTUyMCIsImlhdCI6IjE1OTg5MDc2MjUwMjUifQ==.G/ShmiPOBiKOKCoTVKdec+INUZIdOlZRB8CeZRzz4LVSMGJkzzkapZAl7/aQ8khk5PuQVpMbQqhcSEjYhhvBlXzkW0XlqJHKQ4viA30sF5e2wbo62UINL38/6TQKj7m1bre/JEfTupnWnxHHib6sL0T4iYRO7pteeg9PFKDanlC+CFBY29XWWzypE6cfrWY/rsXazCUF2Tw9vP96zfsQy6KZ/jsG3PvOUppMlhw9m7kWPZp+nKCso5UTrYYUxtrpTOnZSGZCKtXm2KmsFqAUQgSjakYZPzrnSroficz/vwDwJG6zlktKwDeD+j0+KM11bsOgnpLnAUOPfF5gZ+xcjg=='
   }
 }.freeze
-# PLAY_UPLOAD=true builds a release AAB Google Play accepts: not debuggable, versionCode from
-# PLAY_VERSION_CODE. The dev Play app is io.teak.sdk.unity.dev because io.teak.app.unity.dev is
-# held by a deleted Play account.
-PLAY_UPLOAD_CREDENTIALS = {
+# PLAY_APP=true builds Android as the Play app: package and Firebase client below. The dev Play app
+# is io.teak.sdk.unity.dev because io.teak.app.unity.dev is held by a deleted Play account. A license
+# tester can buy in a sideloaded, debug-signed build of it, so it's still a debuggable APK.
+# PLAY_UPLOAD=true implies it and builds a release AAB Google Play accepts: not debuggable,
+# versionCode from PLAY_VERSION_CODE.
+PLAY_APP_CREDENTIALS = {
   'dev' => {
     package_name: 'io.teak.sdk.unity.dev',
     teak_firebase_app_id: '1:271311759137:android:7c8fd37820c5fab52e4060'
@@ -106,13 +108,23 @@ def play_upload?
   ENV.fetch('PLAY_UPLOAD', false).to_s == 'true'
 end
 
+def play_app?
+  play_upload? || ENV.fetch('PLAY_APP', false).to_s == 'true'
+end
+
+# The Play package is Google Play only; config:id would give it to iOS and Amazon too.
+def refuse_play_app(store)
+  abort "PLAY_APP and PLAY_UPLOAD are Google Play only, not #{store}" if play_app?
+end
+
 # Checked up front so a bad value fails before Unity runs.
 abort 'PLAY_UPLOAD needs an integer PLAY_VERSION_CODE (above the last Play upload)' if play_upload? && ENV.fetch('PLAY_VERSION_CODE', '') !~ /\A\d+\z/
+abort "PLAY_APP and PLAY_UPLOAD have no Play app for BUILD_TYPE=#{BUILD_TYPE}" if play_app? && !PLAY_APP_CREDENTIALS.key?(BUILD_TYPE)
 
 def credentials
-  return TEAK_CREDENTIALS[BUILD_TYPE] unless play_upload?
+  return TEAK_CREDENTIALS[BUILD_TYPE] unless play_app?
 
-  TEAK_CREDENTIALS[BUILD_TYPE].merge(PLAY_UPLOAD_CREDENTIALS.fetch(BUILD_TYPE, {}))
+  TEAK_CREDENTIALS[BUILD_TYPE].merge(PLAY_APP_CREDENTIALS.fetch(BUILD_TYPE))
 end
 
 PACKAGE_NAME = credentials[:package_name]
@@ -236,10 +248,11 @@ def announce_unity_iap
 end
 
 namespace :iap do
-  task(:v4) { $unity_iap_store = :v4; announce_unity_iap }
+  task(:v4) { refuse_play_app('WebGL'); $unity_iap_store = :v4; announce_unity_iap }
   # iOS builds stay on IAP 4 unless IOS_IAP=5, which reports StoreKit 2 purchases to Teak
   # and needs Teak 4.3.18 or newer.
   task :ios do
+    refuse_play_app('iOS')
     $unity_iap_store = ENV['IOS_IAP'].to_s == '5' ? :ios_v5 : :v4
     announce_unity_iap
   end
@@ -247,6 +260,7 @@ namespace :iap do
   # invocation picks its own store.
   task :android, [:amazon?] do |t, args|
     amazon = args[:amazon?].to_s == 'true'
+    refuse_play_app('Amazon') if amazon
     $unity_iap_store = if !amazon then :google_play
                        elsif use_appstore_sdk? then :amazon_appstore_sdk
                        else :v4
@@ -256,8 +270,8 @@ namespace :iap do
   end
 end
 
-# An upload build configures the project itself, so the package can't be half-applied.
-ANDROID_BUILD_PREREQS = [:'iap:android', *(play_upload? ? [:'config:all'] : []), :'android:dependencies', :warnings_as_errors].freeze
+# A Play app build configures the project itself, so the package can't be half-applied.
+ANDROID_BUILD_PREREQS = [:'iap:android', *(play_app? ? [:'config:all'] : []), :'android:dependencies', :warnings_as_errors].freeze
 
 # Writes AdditionalDependencies.xml with amazon-appstore-sdk for the duration of the
 # build:amazon invocation, then restores both it and AndroidResolverDependencies.xml in ensure.
