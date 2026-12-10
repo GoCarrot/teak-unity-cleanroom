@@ -14,7 +14,7 @@ Generates `debug.keystore` on first run — no KMS or aws-vault needed. Swap `pa
 
 The "Test Purchase" button lives in Unity's `SurfaceView`, so `uiautomator` can't see it. The `/purchase/:sku` route starts the same purchase (Unity IAP 4 and 5). If the product hasn't been fetched yet, the purchase starts as soon as it is.
 
-Play only sells to the Play app, so build with `PLAY_APP=true` (package `io.teak.sdk.unity.dev`) and use a license tester account on the device.
+Play only sells to the Play app, so build with `PLAY_APP=true` (package `io.teak.sdk.unity.dev`). The device's Google account must be a license tester: the Pixel's teak.devices@gmail.com is one. The list is in Play Console › Settings › License testing.
 
 `adb shell am start -a android.intent.action.VIEW -d 'teak<appId>:///purchase/io.teak.app.sku.dollar' io.teak.sdk.unity.dev`
 
