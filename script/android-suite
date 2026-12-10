@@ -7,8 +7,9 @@
 # what the suite can't do itself: the notification permission prompt, tapping each notification
 # Teak displays, and coming back from Settings. A test that logs "[Test Driver] runner kill" or
 # "runner kill-relaunch [delay]" gets the app killed (and, for kill-relaunch, launched again), and the
-# suite carries on in the new process. If the app's process ends any other way before the suite
-# completes, the running test is marked Crashed or App exited.
+# suite carries on in the new process. "runner offline <seconds>" turns Wi-Fi and mobile data off until
+# the app logs "runner online", or for those seconds at most. If the app's process ends any other way
+# before the suite completes, the running test is marked Crashed or App exited.
 #
 #   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.app.unity.dev [--serial SERIAL]
 #
@@ -42,7 +43,9 @@ SYSTEMUI = 'com.android.systemui/.SystemUIService'
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
 # What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the list,
 # and the run's id, as intent extras on every launch the runner makes (RunnerConfig.cs).
-RUNNER_ACTIONS = %w[kill-relaunch kill].freeze
+RUNNER_ACTIONS = %w[kill-relaunch kill offline].freeze
+# The ones that end the app's process. Any other leaves it running, so its exit is still the app's own.
+KILLING_ACTIONS = %w[kill-relaunch kill].freeze
 # A kill has landed once the process is gone, which takes well under a second.
 KILL_SECONDS = 10
 # After a bare kill, how long the app may stay down before something (a notification tap) launches it.
@@ -221,6 +224,22 @@ def alive?(pid)
   adb('shell', 'pidof', PACKAGE).split.include?(pid)
 end
 
+# Turns off whichever of Wi-Fi and mobile data are on, and returns those, for radios_on. adb is over USB,
+# so it keeps working.
+def radios_off
+  on = { 'wifi' => 'wifi_on', 'data' => 'mobile_data' }.select do |_, setting|
+    adb('shell', 'settings', 'get', 'global', setting).strip != '0'
+  end.keys
+  on.each { |radio| adb('shell', 'svc', radio, 'disable') }
+  say "#{on.join(' and ')} off"
+  on
+end
+
+def radios_on(radios)
+  radios.each { |radio| adb('shell', 'svc', radio, 'enable') }
+  say "#{radios.join(' and ')} back on"
+end
+
 started_at = Time.now
 out_dir = options[:out] || File.join(ROOT, 'build', 'android-suite', started_at.strftime('%Y%m%d-%H%M%S'))
 FileUtils.mkdir_p(out_dir)
@@ -315,16 +334,11 @@ class AndroidDevice
 
   # Restores whichever radios were on, as soon as the block is done.
   def offline(_seconds)
-    on = { 'wifi' => 'wifi_on', 'data' => 'mobile_data' }.select do |_, setting|
-      adb('shell', 'settings', 'get', 'global', setting).strip != '0'
-    end.keys
+    on = radios_off
     begin
-      on.each { |radio| adb('shell', 'svc', radio, 'disable') }
-      say "#{on.join(' and ')} off"
       yield
     ensure
-      on.each { |radio| adb('shell', 'svc', radio, 'enable') }
-      say "#{on.join(' and ')} back on"
+      radios_on(on)
     end
   end
 
@@ -367,10 +381,38 @@ Handoff = Struct.new(:launch_at, :give_up_at)
 handoff = nil
 # Off once the run has an outcome, so a late "runner" line can't relaunch the app.
 acting = true
+# While the suite's offline test has the network off: the radios to turn back on, and when to do it if
+# the app never asks.
+Offline = Struct.new(:radios, :until)
+offline = nil
+offline_lock = Mutex.new
+restore_network = lambda do
+  radios = offline_lock.synchronize { offline&.radios.tap { offline = nil } }
+  radios_on(radios) if radios
+end
+# However the run ends, the device isn't left offline.
+at_exit do
+  restore_network.call
+rescue AdbHung => e
+  say "couldn't turn the network back on: #{e.message}"
+end
 
 # Does what a test asked for. Runs on the host thread, so it never holds up reading the log.
 handle_runner = lambda do |action, args, requested_at, pid|
-  unless RUNNER_ACTIONS.include?(action)
+  case action
+  when 'offline'
+    # Off until the app asks for it back (`runner online`), once Teak has done what the test watches for.
+    # If that ask never comes, it's back after the seconds given, and the test fails on its own.
+    seconds = args.to_i
+    radios = radios_off
+    offline_lock.synchronize { offline = Offline.new(radios, Time.now + seconds) }
+    say "offline until the app asks for the network back, or #{seconds}s"
+    return
+  when 'online'
+    restore_network.call
+    return
+  end
+  unless KILLING_ACTIONS.include?(action)
     say "no runner action \"#{action}\", the test will time out"
     return
   end
@@ -497,7 +539,7 @@ reader = Thread.new do
         suite.feed(line)
         request = acting && SuiteLog.runner_request(line)
         if request
-          if RUNNER_ACTIONS.include?(request.first)
+          if KILLING_ACTIONS.include?(request.first)
             # Before the host acts, so the coming exit isn't read as the app's own.
             handoff = nil
             pids.handoff!
@@ -540,6 +582,10 @@ hung_message = nil
 until outcome
   sleep 2
   begin
+    if offline_lock.synchronize { offline && Time.now >= offline.until }
+      say 'the app never asked for the network back, restoring it'
+      restore_network.call
+    end
     open_handoff = pids.handoff? ? handoff : nil
     if open_handoff&.launch_at && Time.now >= open_handoff.launch_at
       say 'nothing launched the app after the kill, launching it'
