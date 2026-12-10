@@ -5,14 +5,17 @@
 #
 # Installs the APK fresh, launches it, and follows logcat for TestDriver's log lines. It answers
 # what the suite can't do itself: the notification permission prompt, tapping each notification
-# Teak displays, and coming back from Settings. If the app's process ends before the suite
+# Teak displays, and coming back from Settings. A test that logs "[Test Driver] runner kill" or
+# "runner kill-relaunch [delay]" gets the app killed (and, for kill-relaunch, launched again), and the
+# suite carries on in the new process. If the app's process ends any other way before the suite
 # completes, the running test is marked Crashed or App exited.
 #
 #   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.app.unity.dev [--serial SERIAL]
 #
 # Needs a development build, which writes Teak's log lines to logcat. Exit status: 0 all passed,
 # 1 a test failed, 2 the run didn't finish (install or uninstall failed, crash, exit, timeout,
-# logcat ended, adb hung, bad arguments) or the test list read doesn't match the app's count.
+# logcat ended, adb hung, bad arguments, the app started the suite over or never came back after a
+# kill) or the test list read doesn't match the app's count.
 
 require 'fileutils'
 require 'json'
@@ -22,6 +25,7 @@ require 'rexml/document'
 require 'time'
 require_relative 'lib/device_rows'
 require_relative 'lib/suite_log'
+require_relative 'lib/suite_pid'
 
 ROOT = File.expand_path('..', __dir__)
 # The suite's first log line comes a few seconds after launch.
@@ -36,6 +40,13 @@ REDISPLAY_TIMEOUT = 60
 REDISPLAY_OPEN_WAIT = 10
 SYSTEMUI = 'com.android.systemui/.SystemUIService'
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
+# What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the list,
+# and the run's id, as intent extras on every launch the runner makes (RunnerConfig.cs).
+RUNNER_ACTIONS = %w[kill-relaunch kill].freeze
+# A kill has landed once the process is gone, which takes well under a second.
+KILL_SECONDS = 10
+# After a bare kill, how long the app may stay down before something (a notification tap) launches it.
+RELAUNCH_BY = 120
 
 options = { timeout: 2400, installer: 'com.android.vending', trials: 5 }
 OptionParser.new do |o|
@@ -180,8 +191,27 @@ def answer_permission_prompt
   !allow.nil?
 end
 
-def bring_app_back
-  adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}")
+# Starts the app, or brings it to the front, with the runner's actions and the run's id. Only a new
+# process reads them: a running app keeps the values it read at its own start.
+def launch_app(run_id)
+  wake
+  adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}",
+      '--es', 'teak_cleanroom_runner', RUNNER_ACTIONS.join(','), '--es', 'teak_cleanroom_run_id', run_id)
+end
+
+# SIGKILL, as the system or a swipe away would. Not am force-stop: that leaves the package stopped,
+# and a stopped package gets no pushes until someone launches it. run-as needs a debuggable build,
+# which a development build is. True once the process is gone.
+def kill_app(pid)
+  # Silent when it works; anything it prints says why it didn't ("package not debuggable").
+  said = adb('shell', 'run-as', PACKAGE, 'kill', '-9', pid).strip
+  say "run-as kill: #{said}" unless said.empty?
+  KILL_SECONDS.times do
+    return true unless alive?(pid)
+
+    sleep 1
+  end
+  false
 end
 
 # Android can restart the package's process right after it dies, for a background service with no
@@ -195,6 +225,9 @@ started_at = Time.now
 out_dir = options[:out] || File.join(ROOT, 'build', 'android-suite', started_at.strftime('%Y%m%d-%H%M%S'))
 FileUtils.mkdir_p(out_dir)
 say "#{options[:serial] || 'the attached device'}, #{PACKAGE}, out #{out_dir}"
+# The run id makes the run's player new (the app adds it to its player id), so every reward in the run
+# can be claimed.
+run_id = started_at.strftime('%Y%m%d%H%M%S')
 
 def write_results(out_dir, options, outcome, entries)
   File.write(File.join(out_dir, 'results.json'), JSON.pretty_generate(
@@ -324,6 +357,65 @@ if options[:rows]
   exit(passed ? 0 : 1)
 end
 
+suite = SuiteLog.new
+# Which process the suite is in. A [Test Driver] line from another one means the app died and came
+# back, which would start the suite over, unless the runner killed it for a test.
+pids = SuitePid.new
+# While a kill the runner made is open: when to launch the app if nothing else has (a bare kill), and
+# when to give up on it coming back.
+Handoff = Struct.new(:launch_at, :give_up_at)
+handoff = nil
+# Off once the run has an outcome, so a late "runner" line can't relaunch the app.
+acting = true
+
+# Does what a test asked for. Runs on the host thread, so it never holds up reading the log.
+handle_runner = lambda do |action, args, requested_at, pid|
+  unless RUNNER_ACTIONS.include?(action)
+    say "no runner action \"#{action}\", the test will time out"
+    return
+  end
+
+  if action == 'kill-relaunch'
+    # An optional delay, counted from the request: a test that backgrounds the app asks for the kill
+    # some seconds after. The line is read a second or more late.
+    delay = args.to_f
+    wait, late, late_note = SuiteLog.kill_wait(args, requested_at)
+    if late_note
+      suite.fail_current(late_note)
+      say "killing the app late, #{format('%.1f', late)}s after the request, and launching it again"
+    else
+      say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
+      sleep wait
+    end
+  else
+    # Something the test does next launches it: a notification it scheduled, tapped.
+    say 'killing the app, a notification tap opens it'
+  end
+
+  # The app can die by itself before the kill, during a delay say. That's its own exit, reported as
+  # one, not something to relaunch past.
+  unless alive?(pid)
+    say 'the app was gone before the kill'
+    pids.cancel_handoff!
+    return
+  end
+
+  unless kill_app(pid)
+    # A kill that didn't land leaves the test checking an app that was never killed.
+    say 'the app is still running after the kill'
+    suite.fail_current("couldn't kill the app")
+    pids.cancel_handoff!
+    return
+  end
+
+  if action == 'kill-relaunch'
+    launch_app(run_id)
+    handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
+  else
+    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil)
+  end
+end
+
 # The host side runs on its own thread, so a slow tap never holds up reading the log.
 host_events = Queue.new
 # Platform ids of notifications whose layouts Android removed as too large. Such a notification
@@ -370,10 +462,12 @@ host = Thread.new do
       end
       if test.status == 'Running' && !focused_window.include?(PACKAGE)
         say "the app isn't in front #{REDISPLAY_OPEN_WAIT}s after the notification, bringing it back"
-        bring_app_back
+        launch_app(run_id)
       end
     in [:redisplayed, _, _]
       nil
+    in [:runner, action, args, requested_at, pid]
+      handle_runner.call(action, args, requested_at, pid)
     in nil
       window = focused_window
       if window.include?('GrantPermissionsActivity')
@@ -383,7 +477,7 @@ host = Thread.new do
         away_since ||= Time.now
         if Time.now - away_since > 3
           say 'returning from Settings'
-          bring_app_back
+          launch_app(run_id)
           away_since = nil
         end
       else
@@ -393,22 +487,29 @@ host = Thread.new do
   end
 end
 
-suite = SuiteLog.new
-# The process the suite started in. A [Test Driver] line from another one means the app died and
-# came back, which would start the suite over.
-suite_pid = nil
-relaunched = false
 logcat_ended = false
 reader = Thread.new do
   File.open(File.join(out_dir, 'logcat.txt'), 'w') do |log|
     logcat_out.each_line do |raw|
       line = raw.scrub.chomp
       log.puts(line)
-      if line =~ /\(\s*(\d+)\): \[Test Driver\]/
-        suite_pid ||= Regexp.last_match(1)
-        relaunched ||= Regexp.last_match(1) != suite_pid
+      if line =~ /\(\s*(\d+)\): \[Test Driver\]/ && pids.line_from(pid = Regexp.last_match(1)) == :feed
+        suite.feed(line)
+        request = acting && SuiteLog.runner_request(line)
+        if request
+          if RUNNER_ACTIONS.include?(request.first)
+            # Before the host acts, so the coming exit isn't read as the app's own.
+            handoff = nil
+            pids.handoff!
+          end
+          host_events << [:runner, *request, pid]
+        end
+        passed = line[/\[Test Driver\] capabilities \[([^\]]*)\]/, 1]
+        if passed && passed.split(',').sort != RUNNER_ACTIONS.sort
+          say "the app read the runner actions [#{passed}], not the [#{RUNNER_ACTIONS.join(',')}] passed; " \
+              'does this build read them from intent extras?'
+        end
       end
-      suite.feed(line) unless relaunched
       if line.include?('"event_type":"notification.display"')
         id = line[/"teakNotifId":"?(\d+)/, 1]
         test = suite.current
@@ -418,17 +519,15 @@ reader = Thread.new do
       elsif line.include?('Removed too large RemoteViews') && line.include?("pkg: #{PACKAGE} ")
         stripped << line[/ id: (-?\d+)/, 1]
       end
-      puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|result|suite complete)/
+      puts "[app] #{line[/\[Test Driver\] .*/]}" if line =~ /\[Test Driver\] (tests:|begin|resumed|result|suite complete|runner|capabilities)/
     end
   end
   logcat_ended = true
 end
 
-say 'launching app'
+say "launching app, run #{run_id}, runner actions #{RUNNER_ACTIONS.join(', ')}"
 begin
-  adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
-  adb('shell', 'wm', 'dismiss-keyguard')
-  adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}")
+  launch_app(run_id)
 rescue AdbHung => e
   stop_before_suite(out_dir, options, :adb_hung, e.message)
 end
@@ -441,33 +540,44 @@ hung_message = nil
 until outcome
   sleep 2
   begin
-    missing_checks = suite.started? && suite_pid && !alive?(suite_pid) ? missing_checks + 1 : 0
+    open_handoff = pids.handoff? ? handoff : nil
+    if open_handoff&.launch_at && Time.now >= open_handoff.launch_at
+      say 'nothing launched the app after the kill, launching it'
+      launch_app(run_id)
+      handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
+    end
+    # A process the runner is killing isn't expected to be there.
+    missing_checks = suite.started? && pids.pid && !pids.handoff? && !alive?(pids.pid) ? missing_checks + 1 : 0
   rescue AdbHung => e
     hung_message = e.message
     outcome = :adb_hung
     break
   end
   outcome = if suite.complete? then :complete
-            elsif relaunched then :exited
+            elsif suite.restart_error then :restarted
+            elsif pids.relaunched? then :exited
+            elsif open_handoff&.give_up_at && Time.now >= open_handoff.give_up_at then :relaunch_failed
             elsif logcat_ended then :logcat_ended
             elsif !host.alive? then :host_failed
-            elsif suite_pid.nil? && Time.now - launched_at > LAUNCH_TIMEOUT then :launch_failed
+            elsif pids.pid.nil? && Time.now - launched_at > LAUNCH_TIMEOUT then :launch_failed
             elsif Time.now >= deadline then :timeout
             elsif missing_checks >= 2 then :exited
             end
 end
+acting = false
 sleep 2 if outcome == :exited # let the crash's own lines reach the log
 host.kill
 reader.kill
 logcat_out.close
 
 log_lines = File.readlines(File.join(out_dir, 'logcat.txt'), chomp: true)
-crash_at = suite_pid && log_lines.index { |l| l =~ /\(\s*#{suite_pid}\): (FATAL EXCEPTION|Fatal signal)/ }
+crash_at = pids.pid && log_lines.index { |l| l =~ /\(\s*#{pids.pid}\): (FATAL EXCEPTION|Fatal signal)/ }
 interrupted = case outcome
               when :timeout then suite.interrupt('Timed out')
               when :logcat_ended then suite.interrupt('No log')
               when :host_failed then suite.interrupt('No host')
               when :adb_hung then suite.interrupt('No adb')
+              when :restarted, :relaunch_failed then suite.interrupt('Failed')
               when :exited then suite.interrupt(crash_at ? 'Crashed' : 'App exited')
               end
 outcome = :bad_test_list if outcome == :complete && suite.list_error
@@ -476,12 +586,16 @@ suite.print_results("#{options[:serial] || 'device'}, #{PACKAGE}")
 case outcome
 when :bad_test_list
   puts suite.list_error
+when :restarted
+  puts "#{suite.restart_error} (during \"#{interrupted&.name}\")"
+when :relaunch_failed
+  puts "The app never logged a [Test Driver] line in #{LAUNCH_TIMEOUT}s after the runner killed it in \"#{interrupted&.name}\"."
 when :exited
   if crash_at
     puts "CRASHED in \"#{interrupted&.name}\":"
     log_lines[crash_at, 15].each { |l| puts "  #{l}" }
   else
-    puts "App exited during \"#{interrupted&.name}\" with no crash in logcat#{relaunched ? ', and came back as a new process' : ''}."
+    puts "App exited during \"#{interrupted&.name}\" with no crash in logcat#{pids.relaunched? ? ', and came back as a new process' : ''}."
   end
 when :launch_failed
   puts "The app never logged a [Test Driver] line in #{LAUNCH_TIMEOUT}s; is the screen locked, or is this not a development build?"

@@ -37,24 +37,12 @@ public partial class TestDriver {
     private bool deviceRunStarted;
     private bool deviceRunSetOnPause;
 
-    private static string DeviceRunSpec() {
-#if UNITY_ANDROID && !UNITY_EDITOR
-        using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
-        using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
-        using (var intent = activity.Call<AndroidJavaObject>("getIntent")) {
-            return intent.Call<string>("getStringExtra", DeviceRunIntentExtra);
-        }
-#else
-        return Environment.GetEnvironmentVariable(DeviceRunEnvironmentVariable);
-#endif
-    }
-
     /// <summary>
     /// Reads the launch's action. False when none was asked for. One that can't be read is logged
     /// and not run, with the suite still off.
     /// </summary>
     private bool LoadDeviceRun() {
-        string spec = DeviceRunSpec();
+        string spec = RunnerConfig.LaunchValue(DeviceRunEnvironmentVariable, DeviceRunIntentExtra);
         if (string.IsNullOrEmpty(spec)) {
             return false;
         }

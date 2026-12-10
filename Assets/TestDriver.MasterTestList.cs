@@ -95,7 +95,7 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
                     }),
 #endif
 
-#if UNITY_IOS
+#if UNITY_IOS || UNITY_ANDROID
                 // The runner kills the app and launches it again. The test has to carry on in the new
                 // process with what it saved, and Teak has to identify the player again.
                 TestBuilder.Build("Resume After Kill", this)
