@@ -823,6 +823,13 @@ handle_runner = lambda do |action, args, requested_at|
       say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
       sleep wait
     end
+    # The app can die by itself during the delay. Killing and relaunching it then would hide that, so
+    # leave it down: the loop reports it as it would any crash. A fresh check, not the cached one.
+    running_checked_at = Time.at(0)
+    unless app_alive.call
+      say 'the app was gone before the kill'
+      next
+    end
     kill_app.call
     app_wait, app_reader = launch_app.call
   when 'kill'

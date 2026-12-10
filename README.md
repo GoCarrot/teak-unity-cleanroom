@@ -191,7 +191,7 @@ The runner reads the suite's results from `Documents/test-driver.log` in the app
 
 A test that needs the runner to do something logs `[Test Driver] runner <action>` after saving its place, with the app's time on the line.
 
-* `kill-relaunch`: the runner kills the app (SIGKILL) and launches it again; the app logs `[Test Driver] resumed <test>` and carries on in that test, without running the ones before it again. A delay after the action (`kill-relaunch 4`) counts from the app's time on the line, not from when the runner reads it; a kill that can't land within a second of it fails the test.
+* `kill-relaunch`: the runner kills the app (SIGKILL) and launches it again; the app logs `[Test Driver] resumed <test>` and carries on in that test, without running the ones before it again. A delay after the action (`kill-relaunch 4`) counts from the app's time on the line, not from when the runner reads it; a kill that can't land within a second of it fails the test. An app that dies by itself before the kill isn't relaunched: the run stops there, as for any crash.
 * `kill`: the runner only kills the app, and the driver's tap on a notification the test scheduled launches it. If nothing has launched it within 120s, the runner launches it.
 
 If the relaunched app can't resume (it logs `can't resume`) or starts the suite over with a new test list, the run stops and the test it was in is marked Failed, so the results from before the kill aren't lost.
