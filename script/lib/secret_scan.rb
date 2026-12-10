@@ -12,24 +12,17 @@ module SecretScan
 
   module_function
 
-  # Files over this aren't read; they come back in Result#unread so a caller can say so.
-  MAX_BYTES = 256 * 1024 * 1024
+  # Files are read this much at a time, so a screen recording of a gigabyte or more is read like any other.
+  CHUNK_BYTES = 64 * 1024 * 1024
 
-  Result = Struct.new(:hits, :unread, :read) do
-    # Every file the check can't clear: one that holds the secret, or one too big to read.
-    def uncleared = hits + unread
-  end
+  Result = Struct.new(:hits, :read)
 
   # Scans files under roots modified at or after since. hits are the paths whose bytes (decompressed
   # where they're zstd or gzip) contain secret as UTF-8 or UTF-16.
-  def scan(secret, roots, since:, max_bytes: MAX_BYTES)
+  def scan(secret, roots, since:, chunk_bytes: CHUNK_BYTES)
     needles = forms(secret)
-    big, small = files(roots, since).partition { |_, size| size > max_bytes }.map { |set| set.map(&:first) }
-    hits = small.select do |path|
-      body = contents(path)
-      needles.any? { |needle| body.include?(needle) }
-    end
-    Result.new(hits, big, small.size)
+    paths = files(roots, since).map(&:first)
+    Result.new(paths.select { |path| holds?(path, needles, chunk_bytes) }, paths.size)
   end
 
   # XCTest cuts the text in a "Type '…'" activity title to about 20 characters, so a typed secret
@@ -70,19 +63,35 @@ module SecretScan
     found
   end
 
-  def contents(path)
-    raw = File.binread(path)
-    head = raw.byteslice(0, 4)
-    if head == ZSTD
-      out, status = Open3.capture2('zstd', '-dcq', path, binmode: true, err: File::NULL)
-      status.success? ? raw + out : raw
-    elsif head.byteslice(0, 2) == GZIP
-      out, status = Open3.capture2('gzip', '-dc', path, binmode: true, err: File::NULL)
-      status.success? ? raw + out : raw
-    else
-      raw
-    end
+  # The raw bytes are always read; zstd or gzip data is then read decompressed as well. A file that
+  # only looks compressed (a decompressor that fails or stops early) has still had its raw bytes read.
+  def holds?(path, needles, chunk_bytes)
+    head = File.open(path, 'rb') { |f| f.read(4) }.to_s.b
+    return true if File.open(path, 'rb') { |f| stream_includes?(f, needles, chunk_bytes) }
+
+    tool = if head == ZSTD
+             %w[zstd -dcq]
+           elsif head.byteslice(0, 2) == GZIP
+             %w[gzip -dc]
+           end
+    return false unless tool
+
+    IO.popen([*tool, path], 'rb', err: File::NULL) { |io| stream_includes?(io, needles, chunk_bytes) }
   rescue SystemCallError
-    ''.b
+    false
+  end
+
+  # Reads io a chunk at a time. Each chunk is searched with the end of the one before it, one byte
+  # short of the longest needle, so a needle split across two chunks is still found.
+  def stream_includes?(io, needles, chunk_bytes)
+    keep = needles.map(&:bytesize).max - 1
+    tail = ''.b
+    while (chunk = io.read(chunk_bytes))
+      window = tail + chunk.b
+      return true if needles.any? { |needle| window.include?(needle) }
+
+      tail = window.byteslice([window.bytesize - keep, 0].max, keep) || ''.b
+    end
+    false
   end
 end

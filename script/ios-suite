@@ -508,16 +508,15 @@ check_password = lambda do
            File.expand_path('~/Library/Developer/Xcode'),
            *%w[DARWIN_USER_TEMP_DIR DARWIN_USER_CACHE_DIR].map { |v| `getconf #{v}`.strip }]
   found = SecretScan.scan(sandbox_password, roots, since: started_at)
-  password_files = found.uncleared
+  password_files = found.hits
   say "sandbox password check: removed #{purchase_one_shots.size} purchase result bundle(s) and the driver's " \
-      "build logs; #{found.read} files read, #{found.hits.size} with the password, #{found.unread.size} too big to read"
+      "build logs; #{found.read} files read, #{found.hits.size} with the password"
   found.hits.each { |path| puts "  PASSWORD LEFT IN #{path}" }
-  found.unread.each { |path| puts "  TOO BIG TO READ, so not cleared: #{path}" }
   password_files
 end
 at_exit do
   if !password_files && !check_password.call.empty?
-    puts 'The sandbox password may still be on disk in the files above. Check and delete them.'
+    puts 'The sandbox password is still on disk in the files above. Delete them.'
     exit 2
   end
 end

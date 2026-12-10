@@ -63,12 +63,21 @@ class SecretScanTest < Minitest::Test
     assert_equal ['plain'], hits
   end
 
-  # A file the scan can't read can't be shown clean, so it counts against the check like a hit.
-  def test_a_file_too_big_to_read_is_not_cleared
-    write('big', 'x' * 64)
-    write('small', 'nothing here')
-    result = SecretScan.scan(SECRET, [@dir], since: @since, max_bytes: 32)
-    assert_equal %w[big], result.unread.map { |p| File.basename(p) }
-    assert_equal %w[big], result.uncleared.map { |p| File.basename(p) }
+  # Small chunks put the secret across chunk boundaries, in the raw and the decompressed data alike.
+  def test_finds_the_secret_across_chunk_boundaries
+    write('plain', "#{'x' * 21}#{SECRET}#{'y' * 9}")
+    write('zstd', compressed('zstd', SECRET))
+    write('gzip', compressed('gzip', SECRET))
+    write('utf16', "ab#{SECRET}".encode('UTF-16LE'))
+    found = SecretScan.scan(SECRET, [@dir], since: @since, chunk_bytes: 16).hits.map { |p| File.basename(p) }
+    assert_equal %w[gzip plain utf16 zstd], found.sort
+  end
+
+  # A decompressor that fails on a file must not leave it read as clean.
+  def test_a_file_that_only_looks_compressed_is_read_raw
+    write('fake-zstd', "#{SecretScan::ZSTD}not really zstd #{SECRET}")
+    write('fake-gzip', "#{SecretScan::GZIP}not really gzip #{SECRET}")
+    write('fake-clean', "#{SecretScan::ZSTD}nothing here")
+    assert_equal %w[fake-gzip fake-zstd], hits.sort
   end
 end
