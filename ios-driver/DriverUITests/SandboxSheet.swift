@@ -81,7 +81,9 @@ final class SandboxSheet: XCTestCase {
         // bundle after the run and then checks no copy of the password is left.
         field.tap()
         field.typeText(password)
-        guard let signIn = ["Sign In", "OK", "Continue"].map({ springboard.buttons[$0] }).first(where: \.exists) else {
+        let signIn = springboard.buttons.matching(signInButton).firstMatch
+        guard signIn.exists else {
+            print("[driver] purchase sheet: no Sign In on the prompt, buttons \(springboard.buttons.allElementsBoundByIndex.map(\.label))")
             return close(springboard, "sandbox sign-in failed: no Sign In button")
         }
         print("[driver] purchase sheet: typed the sandbox password, tap \(signIn.label)")
@@ -96,6 +98,10 @@ final class SandboxSheet: XCTestCase {
     private func labelled(_ app: XCUIApplication, containing text: String) -> Bool {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch.exists
     }
+
+    // The iOS 26 prompt's button is "Confirm"; older prompts say "Sign In", "OK" or "Continue".
+    private let signInButton = NSPredicate(
+        format: "label ==[c] 'sign in' OR label ==[c] 'ok' OR label ==[c] 'continue' OR label ==[c] 'confirm'")
 
     // "label IN[c] {close,cancel}" didn't match the iPad prompt's "Cancel"; spelled out, it does.
     private let closeOrCancel = NSPredicate(format: "label ==[c] 'close' OR label ==[c] 'cancel'")
