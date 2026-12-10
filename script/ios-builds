@@ -10,9 +10,9 @@
 
 require 'fileutils'
 require 'json'
-require 'open3'
 require 'optparse'
 require 'time'
+require_relative 'lib/editor_builds'
 require_relative 'lib/unity_editors'
 
 ROOT = File.expand_path('..', __dir__)
@@ -62,44 +62,16 @@ fail_usage "Unity not installed: #{missing.join(', ')} (looked in #{EDITORS_DIR}
 puts "[ios-builds] variants: #{options[:variants].join(', ')}"
 Dir.chdir(ROOT)
 
-def git(*args)
-  out, status = Open3.capture2('git', *args)
-  raise "git #{args.join(' ')} failed" unless status.success?
-
-  out
-end
-
-# package:download runs git clean, and each editor rewrites tracked project files that are put back
-# afterwards, so a tracked change would be lost.
-unless git('status', '--porcelain', '--untracked-files=no').empty?
-  fail_usage 'Commit or revert tracked changes first: the build resets the tree between editors.'
-end
+EditorBuilds.refuse_tracked_changes!
 
 out_dir = options[:out] || File.join(ROOT, 'build', 'ios-builds', Time.now.strftime('%Y%m%d-%H%M%S'))
 FileUtils.mkdir_p(out_dir)
-sha = git('rev-parse', 'HEAD').strip
+sha = EditorBuilds.git('rev-parse', 'HEAD').strip
 xcode = `xcodebuild -version`.lines.map(&:strip).join(' ')
 archive = File.join(ROOT, 'build', 'Archives', 'teak-unity-cleanroom.xcarchive')
 
-def say(message)
-  puts "[ios-builds] #{message}"
-  $stdout.flush
-end
-
-def rake(env, *tasks, log:)
-  say "rake #{tasks.join(' ')} (log #{log})"
-  ok = system(env, 'bundle', 'exec', 'rake', *tasks, out: log, err: %i[child out])
-  return if ok
-
-  say "failed; the end of #{log}:"
-  puts File.readlines(log).last(30)
-  exit 1
-end
-
-def restore_tracked_files
-  changed = git('diff', '--name-only').split("\n")
-  system('git', 'checkout', 'HEAD', '--', *changed) unless changed.empty?
-end
+def say(message) = EditorBuilds.say('ios-builds', message)
+def rake(env, *tasks, log:) = EditorBuilds.rake('ios-builds', env, *tasks, log: log)
 
 built = []
 plan.each do |unity, lifecycles|
@@ -125,7 +97,7 @@ plan.each do |unity, lifecycles|
       say "#{name}: built (Teak #{teak}, scene manifest #{manifest ? 'present' : 'absent'})"
     end
   ensure
-    restore_tracked_files
+    EditorBuilds.restore_tracked_files
   end
 end
 
