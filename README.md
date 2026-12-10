@@ -262,15 +262,15 @@ If the app's process ends, or comes back as a new one, any other way before the 
 
 ### A Play test purchase ###
 
-"Play Purchase Reported" starts a purchase of `io.teak.app.sku.dollar` through Unity IAP 5 and asks for `purchase-sheet`. Teak's own billing client sees the purchase and sends it to `/me/purchase`. The test passes on the reply to that send, which has to carry `purchase_token`, `product_id`, `price_amount_micros` and `price_currency_code`: without all four the server replies 200 but doesn't record the purchase, and the test fails naming the missing one.
+"Play Purchase Reported" starts a purchase of `io.teak.app.sku.dollar` through Unity IAP 5 and asks for `purchase-sheet`. Teak's own billing client sees the purchase and sends it to `/me/purchase`. The test passes on the reply to that send, which has to carry `purchase_token`, `product_id`, `price_amount_micros` and `price_currency_code`. Carrot's purchase handler (`MeController#purchase`) records an Android purchase only with all four, and replies 200 either way, so the test fails naming a missing one.
 
 It needs a `PLAY_APP=true` build and a license tester signed in on the device (teak.devices@gmail.com on the Pixel). Play charges a tester nothing.
 
 For `purchase-sheet` the runner reads Play's screens with `uiautomator` (`script/lib/play_sheet.rb`) for up to 90s:
 
 * It taps Buy only on a sheet that shows "This is a test order, you will not be charged." with "Test card, always approves" picked, and saves that sheet as `purchase-sheet.png` in the run's directory.
-* The sheet opens on the tester's last payment method. If that's another test card, such as "Slow test card, approves after a few minutes", the runner picks "Test card, always approves" first.
-* After paying, Play offers Google Play Points; the runner taps "Not now".
+* The sheet can open on another test card, such as "Slow test card, approves after a few minutes". Then the runner picks "Test card, always approves" first.
+* If Play offers Google Play Points after paying, the runner taps "Not now".
 * On anything else (no test-order notice, a card that isn't a test card, "already owned", no sheet within 90s) it taps nothing, backs out, and fails the test with what it saw.
 
 ### The animated test creative ###
