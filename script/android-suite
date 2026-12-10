@@ -8,8 +8,8 @@
 # Teak displays, and coming back from Settings. A test that logs "[Test Driver] runner kill" or
 # "runner kill-relaunch [delay]" gets the app killed (and, for kill-relaunch, launched again), and the
 # suite carries on in the new process. "runner purchase-sheet" gets Google Play's purchase sheet
-# confirmed, on a license tester's test card only (lib/play_sheet.rb). If the app's process ends any other way before the suite
-# completes, the running test is marked Crashed or App exited.
+# confirmed, on a license tester's test card only (lib/play_sheet.rb). If the app's process ends any
+# other way before the suite completes, the running test is marked Crashed or App exited.
 #
 #   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.app.unity.dev [--serial SERIAL]
 #
@@ -205,9 +205,6 @@ def launch_app(run_id)
       '--es', 'teak_cleanroom_runner', RUNNER_ACTIONS.join(','), '--es', 'teak_cleanroom_run_id', run_id)
 end
 
-# SIGKILL, as the system or a swipe away would. Not am force-stop: that leaves the package stopped,
-# and a stopped package gets no pushes until someone launches it. run-as needs a debuggable build,
-# which a development build is. True once the process is gone.
 # Confirms Play's purchase sheet for a test purchase: switches to the always-approves test card, taps
 # Buy, and closes the Play Points offer after. Saves a screenshot of the sheet it bought on. Returns
 # nil once it has bought, or why it didn't, after backing out of any Play screen.
@@ -221,10 +218,13 @@ def confirm_play_purchase(out_dir)
     state, arg = doc ? PlaySheet.read(doc) : [:wait]
     case state
     when :buy
-      adb('shell', 'screencap', '-p', '/sdcard/android-suite-sheet.png')
-      adb('pull', '/sdcard/android-suite-sheet.png', File.join(out_dir, 'purchase-sheet.png'))
-      tap_node(arg)
-      bought = true
+      # A dump taken before Play swaps to Processing still shows the sheet, which was bought already.
+      unless bought
+        adb('shell', 'screencap', '-p', '/sdcard/android-suite-sheet.png')
+        adb('pull', '/sdcard/android-suite-sheet.png', File.join(out_dir, 'purchase-sheet.png'))
+        tap_node(arg)
+        bought = true
+      end
     when :switch
       return back_out("the sheet stayed on #{arg.attributes['text']}") if (switches += 1) > 2
 
@@ -254,6 +254,9 @@ def back_out(reason)
   reason
 end
 
+# SIGKILL, as the system or a swipe away would. Not am force-stop: that leaves the package stopped,
+# and a stopped package gets no pushes until someone launches it. run-as needs a debuggable build,
+# which a development build is. True once the process is gone.
 def kill_app(pid)
   # Silent when it works; anything it prints says why it didn't ("package not debuggable").
   said = adb('shell', 'run-as', PACKAGE, 'kill', '-9', pid).strip
