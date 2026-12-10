@@ -127,6 +127,19 @@ The installed app is named `<Lifecycle> <BuildType>` (e.g. `Scene Dev`) so you c
 * Each variant lands in `build/ios-builds/<time>/<unity>-<lifecycle>/` with its `.xcarchive` and a `build-info.json`: cleanroom SHA, Unity, Teak SDK, Xcode, lifecycle, and whether the scene manifest is in `Info.plist`. `rake clean` leaves `build/ios-builds/` alone.
 * It stops at the first variant that fails and prints the end of its log. At the end it prints a `script/ios-suite` line for each app.
 
+### An APK per Unity editor ###
+
+`script/android-builds --sdk 4.3.18.beta1` builds an APK with every editor installed under `/Applications/Unity/Hub/Editor` (`--editors-dir` points elsewhere). `--editors 6000.3.28f1,...` builds with only those editors, in place of every installed one. Leave out `--sdk` for the latest Teak SDK.
+
+To check a newer build installs over an older one, build the older APK with `--sdk 4.3.17 --editors <one>`, install it, then `adb install -r` a newer APK over it. That keeps the app's data, as a Play update would.
+
+* Per editor it runs `package:download package:import config:all build:android:local`, so it needs no AWS credentials.
+* The build settings in its environment (`BUILD_TYPE`, `USE_IL2CPP_ON_ANDROID`, `MANAGED_STRIPPING`, ...) reach every build.
+* Commit first, as for `ios-builds`.
+* Every APK is signed with `debug.keystore`, which `rake clean` keeps, so any of them installs over another. Delete it and the next build makes a new key, which the earlier APKs don't share.
+* Each APK lands in `build/android-builds/<time>/<unity>/` with a `build-info.json`: cleanroom SHA, Unity, Teak SDK, build type, the package read from the APK, and the signing certificate's SHA-256. `rake clean` leaves `build/android-builds/` alone.
+* It stops at the first editor that fails and prints the end of its log. At the end it prints a `script/android-suite` line for each APK, and a warning if they're signed with different keys.
+
 ## install ##
 
 Installs the build.
