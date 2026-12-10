@@ -21,8 +21,6 @@ APK = File.join(ROOT, 'teak-unity-cleanroom.apk')
 # Kept by rake clean, so every APK, whichever editor or SDK built it, has the same signing key and
 # one can be installed over another.
 KEYSTORE = File.join(ROOT, 'debug.keystore')
-# The dev build's package; the Rakefile's credentials for BUILD_TYPE=dev.
-PACKAGE = 'io.teak.app.unity.dev'
 
 options = { editors_dir: UnityEditors::DIR, editors: nil, sdk: nil, out: nil }
 OptionParser.new do |o|
@@ -56,21 +54,27 @@ sha = EditorBuilds.git('rev-parse', 'HEAD').strip
 def say(message) = EditorBuilds.say('android-builds', message)
 def rake(env, *tasks, log:) = EditorBuilds.rake('android-builds', env, *tasks, log: log)
 
-# SHA-256 of the certificate the APK is signed with, so two builds' keys can be compared without a
-# device. Read with the editor's own apksigner and JDK; the APK may carry only a v2+ signature, which
-# keytool can't read.
-def signing_cert(editor_home, apk)
+# The APK is read with the build tools and JDK of the editor that built it.
+def android_tool(editor_home, name, *args)
   android = File.join(editor_home, 'PlaybackEngines', 'AndroidPlayer')
-  apksigner = Dir.glob(File.join(android, 'SDK', 'build-tools', '*', 'apksigner')).max
-  return nil unless apksigner
+  tool = Dir.glob(File.join(android, 'SDK', 'build-tools', '*', name)).max
+  return '' unless tool
 
-  out, = Open3.capture2e({ 'JAVA_HOME' => File.join(android, 'OpenJDK') }, apksigner, 'verify', '--print-certs', apk)
-  out[/certificate SHA-256 digest:\s*(\h+)/, 1]
+  Open3.capture2e({ 'JAVA_HOME' => File.join(android, 'OpenJDK') }, tool, *args).first
+end
+
+# Read from the APK, not assumed: the build's settings pick it.
+def package_name(editor_home, apk) = android_tool(editor_home, 'aapt2', 'dump', 'packagename', apk).strip[/\A\S+\z/]
+
+# SHA-256 of the certificate the APK is signed with, so two builds' keys can be compared without a
+# device. apksigner, because the APK may carry only a v2+ signature, which keytool can't read.
+def signing_cert(editor_home, apk)
+  android_tool(editor_home, 'apksigner', 'verify', '--print-certs', apk)[/certificate SHA-256 digest:\s*(\h+)/, 1]
 end
 
 built = []
 editors.each do |unity|
-  env = { 'UNITY_HOME' => File.join(editors_dir, unity), 'BUILD_TYPE' => 'dev' }
+  env = { 'UNITY_HOME' => File.join(editors_dir, unity) }
   env['FL_TEAK_SDK_VERSION'] = options[:sdk] if options[:sdk]
   begin
     rake(env, 'package:download', 'package:import', 'config:all', log: File.join(out_dir, "#{unity}-setup.log"))
@@ -81,8 +85,8 @@ editors.each do |unity|
     FileUtils.mkdir_p(dest)
     apk = File.join(dest, File.basename(APK))
     FileUtils.cp(APK, apk)
-    info = { cleanroom_sha: sha, unity: unity, teak_sdk: teak, build_type: 'dev', package: PACKAGE,
-             signing_cert_sha256: signing_cert(env['UNITY_HOME'], apk), built_at: Time.now.iso8601, apk: apk }
+    info = { cleanroom_sha: sha, unity: unity, teak_sdk: teak, build_type: ENV.fetch('BUILD_TYPE', 'dev'),
+             package: package_name(env['UNITY_HOME'], apk), signing_cert_sha256: signing_cert(env['UNITY_HOME'], apk), built_at: Time.now.iso8601, apk: apk }
     File.write(File.join(dest, 'build-info.json'), "#{JSON.pretty_generate(info)}\n")
     built << info
     say "#{unity}: built (Teak #{teak})"
@@ -95,5 +99,5 @@ certs = built.map { |b| b[:signing_cert_sha256] }.uniq
 say "all #{built.size} built, cleanroom #{sha[0, 7]}, signing cert #{certs.join(' / ')}"
 say "WARNING: the APKs are signed with different keys, so one can't be installed over another" if certs.size > 1
 built.each do |b|
-  puts "  #{b[:unity]}  script/android-suite --apk #{b[:apk]} --package #{PACKAGE}"
+  puts "  #{b[:unity]}  script/android-suite --apk #{b[:apk]} --package #{b[:package]}"
 end
