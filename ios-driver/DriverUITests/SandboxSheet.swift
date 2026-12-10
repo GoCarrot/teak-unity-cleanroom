@@ -57,7 +57,10 @@ final class SandboxSheet: XCTestCase {
         guard field.exists || shown.contains(where: { $0.contains("Sign in to Apple Account") }) else { return .none }
         attachScreenshot("purchase-sign-in")
         let sandbox = shown.contains { $0.contains("[Environment: Sandbox]") }
+            || labelled(springboard, containing: "[Environment: Sandbox]")
         let named = shown.contains { $0.range(of: account, options: .caseInsensitive) != nil }
+            || labelled(springboard, containing: account)
+            || springboard.textFields.matching(NSPredicate(format: "value CONTAINS[c] %@", account)).firstMatch.exists
         let reason: String?
         if password.isEmpty {
             reason = "sandbox sign-in required: no sandbox password from the runner"
@@ -86,6 +89,12 @@ final class SandboxSheet: XCTestCase {
         // Until it's gone, the prompt would read as asking again.
         _ = field.waitForNonExistence(timeout: 15)
         return .answered
+    }
+
+    /// Whether any element's label contains text. iOS 26 draws the sign-in prompt as a sheet whose texts
+    /// a snapshot of the springboard doesn't reach, though a query does.
+    private func labelled(_ app: XCUIApplication, containing text: String) -> Bool {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch.exists
     }
 
     // "label IN[c] {close,cancel}" didn't match the iPad prompt's "Cancel"; spelled out, it does.
