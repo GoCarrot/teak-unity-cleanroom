@@ -177,6 +177,8 @@ For each purchase the runner runs the driver's `SandboxSheet/testConfirmPurchase
 
 The store asks for the sandbox account's password from time to time. The driver types it into a prompt that shows "[Environment: Sandbox]" and the account, once per purchase. Without the password, or on any other prompt, it closes the prompt and the test fails, with the reason in the results. A device that isn't signed in gets a plain "Sign in to Apple Account" prompt instead of the sheet, so its purchase tests fail; sign it in first (step 2 above).
 
+The store sometimes fails a purchase with its own alert, such as "There's no information available for In-App Purchases", with only OK. The driver taps OK on any alert with only OK that says "[Environment: Sandbox]", so the app comes back and the suite can go on. Without that, the run waits for its time cap.
+
 On an iPad the runner doesn't offer purchases at all, and the purchase tests are Not run, with the note "not run: iPad purchase (Touch ID)". It checks the device type with `devicectl`. On the iPad mini (A17 Pro) on iPadOS 27.2.1 the sheet asks for Touch ID, which the driver can't give, and the runner treats every iPad the same. Not run still fails the run, as any test that didn't pass does.
 
 The password has to leave no copy behind. xcodebuild stores the environment it was started with: a test run's in its result bundle, a build's in DerivedData's `XCBuildData`. So `rake` takes both variables out of its own environment as the Rakefile loads, and passes them only to `script/ios-suite`, which takes them out of its own before it starts anything and hands the password only to the purchase and sign-in steps. Typed text can also end up in those steps' result bundle and log, and in the driver's DerivedData.
