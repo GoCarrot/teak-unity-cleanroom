@@ -59,6 +59,9 @@ PAGE_DIR = File.join(ROOT, 'safari-links')
 CHROME = 'com.android.chrome'
 # How long a tapped link has to bring the app up: in front for a warm tap, a new process for a cold one.
 TAP_OPEN_WAIT = 30
+# Builds of the same Teak app share its teak<app id> scheme, so with both installed a custom-scheme link
+# asks which to open. The dev app and the dev Play app (PLAY_APP=true) are one Teak app.
+SAME_TEAK_APP = { 'io.teak.app.unity.dev' => 'io.teak.sdk.unity.dev', 'io.teak.sdk.unity.dev' => 'io.teak.app.unity.dev' }.freeze
 
 options = { timeout: 2400, installer: 'com.android.vending', trials: 5, port: 8405 }
 OptionParser.new do |o|
@@ -370,6 +373,10 @@ begin
   say 'installing app'
   remote_apk = '/data/local/tmp/android-suite.apk'
   adb('uninstall', PACKAGE)
+  if (other = SAME_TEAK_APP[PACKAGE]) && adb('shell', 'pm', 'list', 'packages', other).lines.any? { |l| l.strip == "package:#{other}" }
+    adb('uninstall', other)
+    say "uninstalled #{other}, which shares the app's custom scheme"
+  end
   # A build signed with another key can't install over the old one, so the uninstall has to have worked.
   if adb('shell', 'pm', 'list', 'packages', PACKAGE).lines.any? { |l| l.strip == "package:#{PACKAGE}" }
     stop_before_suite(out_dir, options, :uninstall_failed, "#{PACKAGE} is still installed after adb uninstall")
