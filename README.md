@@ -195,6 +195,8 @@ Each run is a new player: the runner passes a run id (`TEAK_CLEANROOM_RUN_ID`), 
 
 If the app dies before the suite finishes, the run stops, the test it died in is marked Crashed, and the crash report path and faulting frames are printed. The rest are marked Not run. If no report can be found, it prints the signal the app died from instead (from the device console, or the simulator's log). `CRASH_AT="<test name>"` makes a debug build crash just before that test, to check this works.
 
+On a device, the runner only sees what the app asks for by copying its run log. Copies fail until the app has written the log, so the count starts at the first copy that works, and starts over when an upgrade installs the new build. After that, 5 failed copies in a row stop the run (`outcome` `device_unresponsive`) with a message that the device file service isn't answering. The test it was in is marked No device, the rest are marked Not run, and the run fails. Every copy that fails or takes over 5s is logged with how long it took.
+
 A run also fails when the test names it read don't match the count the app logged (`outcome` `bad_test_list`): other output split or swallowed a line, and a test missing from the list can't fail. Run it again.
 
 Logs, the driver's result bundle and `results.json` go to `build/ios-suite/<time>/`. `script/ios-suite --help` has the options.
