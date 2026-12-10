@@ -206,7 +206,7 @@ def launch_app(run_id)
 end
 
 # Confirms Play's purchase sheet for a test purchase: switches to the always-approves test card, taps
-# Buy, and closes the Play Points offer after. Saves a screenshot of the sheet it bought on. Returns
+# Buy, and closes the Play Points offer if Play shows one. Saves a screenshot of the sheet it bought on. Returns
 # nil once it has bought, or why it didn't, after backing out of any Play screen.
 def confirm_play_purchase(out_dir)
   deadline = Time.now + PURCHASE_SHEET_SECONDS

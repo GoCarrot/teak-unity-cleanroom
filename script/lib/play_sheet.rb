@@ -5,8 +5,8 @@ require 'rexml/document'
 # Reads Google Play's purchase screens from a uiautomator dump, for script/android-suite.
 #
 # Buy is tapped only on a sheet that shows Play's test-order notice with "Test card, always approves"
-# picked. A license tester's sheet opens on the last method they used, so another test card is
-# switched first. Anything else isn't a purchase the runner should make.
+# picked. The sheet can open on another test card, which is switched first. Anything else isn't a
+# purchase the runner should make.
 module PlaySheet
   VENDING = 'com.android.vending'
   TEST_NOTICE = 'This is a test order, you will not be charged.'
