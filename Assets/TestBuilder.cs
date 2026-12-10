@@ -50,7 +50,7 @@ class TestBuilder {
     }
 
     /// <summary>
-    /// Once the test has begun, asks the runner (script/ios-suite) for an action that kills the app,
+    /// Once the test has begun, asks the runner (script/ios-suite, script/android-suite) for an action that kills the app,
     /// e.g. "kill-relaunch", and carries on after the relaunch. Without a runner that can do it, the
     /// test is skipped.
     /// </summary>
