@@ -9,6 +9,7 @@ require 'terminal-notifier'
 require 'tmpdir'
 require 'fileutils'
 require_relative 'script/lib/unity_editors'
+require_relative 'script/lib/pod_install'
 CLEAN.include '**/.DS_Store'
 
 #
@@ -803,7 +804,7 @@ namespace :ios do
     cd 'Unity-iPhone', verbose: false do
       if File.file?('Podfile')
         raise_pod_deployment_targets('Podfile')
-        sh 'pod install'
+        pod_install
       end
     end
   end
