@@ -126,7 +126,9 @@ class SuiteLog
       @resume_error = "The test list the app logged on resume differs from the first one before \"#{resumed}\"."
       return
     end
-    (0..at).each { |i| @entries[i].status, @entries[i].note = before[i].status, before[i].note }
+    # The earlier entries themselves, not copies of their fields, so nothing set on one (a note, the
+    # runner having failed it) is lost.
+    (0..at).each { |i| @entries[i] = before[i] }
   end
 
   # Marks every test without a result Not run, then prints the table.

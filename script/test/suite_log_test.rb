@@ -80,6 +80,17 @@ class SuiteLogTest < Minitest::Test
     assert_nil log.list_error
   end
 
+  # Every resume relists the tests, and the runner's failure has to outlast that.
+  def test_a_test_the_runner_failed_stays_failed_across_a_relist
+    log = feed(SuiteLog.new, *listed('tests', %w[Identify Background Logout]), 'begin Identify', 'result Identify: Passed',
+               'begin Background', 'runner kill-relaunch 4 at=1')
+    log.fail_current('the kill landed 866.1s after the request, wanted 4s')
+    feed(log, *listed('tests after resume', %w[Identify Background Logout]), 'resumed Background',
+         'result Background: Passed')
+    assert_equal [%w[Identify Passed], %w[Background Failed], ['Logout', nil]], statuses(log)
+    assert_equal 'the kill landed 866.1s after the request, wanted 4s', log.entries[1].note
+  end
+
   def test_a_list_that_differs_before_the_resumed_test_is_an_error
     log = feed(started_on_the_old_build, *listed('tests after resume', %w[Login Upgrade SK1]), 'resumed Upgrade')
     assert_match(/differs from the first one before "Upgrade"/, log.list_error)
