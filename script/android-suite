@@ -191,12 +191,8 @@ def answer_permission_prompt
   !allow.nil?
 end
 
-def bring_app_back
-  adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}")
-end
-
-# Starts the app with the runner's actions and the run's id. Only reaches a new process: a running
-# app keeps the values it read at its own start.
+# Starts the app, or brings it to the front, with the runner's actions and the run's id. Only a new
+# process reads them: a running app keeps the values it read at its own start.
 def launch_app(run_id)
   wake
   adb('shell', 'am', 'start', '-n', "#{PACKAGE}/#{ACTIVITY}",
@@ -374,8 +370,12 @@ acting = true
 
 # Does what a test asked for. Runs on the host thread, so it never holds up reading the log.
 handle_runner = lambda do |action, args, requested_at, pid|
-  case action
-  when 'kill-relaunch'
+  unless RUNNER_ACTIONS.include?(action)
+    say "no runner action \"#{action}\", the test will time out"
+    return
+  end
+
+  if action == 'kill-relaunch'
     # An optional delay, counted from the request: a test that backgrounds the app asks for the kill
     # some seconds after. The line is read a second or more late.
     delay = args.to_f
@@ -387,24 +387,33 @@ handle_runner = lambda do |action, args, requested_at, pid|
       say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
       sleep wait
     end
-    if kill_app(pid)
-      launch_app(run_id)
-      handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
-    end
-  when 'kill'
+  else
     # Something the test does next launches it: a notification it scheduled, tapped.
     say 'killing the app, a notification tap opens it'
-    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil) if kill_app(pid)
-  else
-    say "no runner action \"#{action}\", the test will time out"
+  end
+
+  # The app can die by itself before the kill, during a delay say. That's its own exit, reported as
+  # one, not something to relaunch past.
+  unless alive?(pid)
+    say 'the app was gone before the kill'
+    pids.cancel_handoff!
     return
   end
-  return if handoff
 
-  # A kill that didn't land leaves the test checking an app that was never killed.
-  say 'the app is still running after the kill'
-  suite.fail_current("couldn't kill the app")
-  pids.cancel_handoff!
+  unless kill_app(pid)
+    # A kill that didn't land leaves the test checking an app that was never killed.
+    say 'the app is still running after the kill'
+    suite.fail_current("couldn't kill the app")
+    pids.cancel_handoff!
+    return
+  end
+
+  if action == 'kill-relaunch'
+    launch_app(run_id)
+    handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
+  else
+    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil)
+  end
 end
 
 # The host side runs on its own thread, so a slow tap never holds up reading the log.
@@ -453,7 +462,7 @@ host = Thread.new do
       end
       if test.status == 'Running' && !focused_window.include?(PACKAGE)
         say "the app isn't in front #{REDISPLAY_OPEN_WAIT}s after the notification, bringing it back"
-        bring_app_back
+        launch_app(run_id)
       end
     in [:redisplayed, _, _]
       nil
@@ -468,7 +477,7 @@ host = Thread.new do
         away_since ||= Time.now
         if Time.now - away_since > 3
           say 'returning from Settings'
-          bring_app_back
+          launch_app(run_id)
           away_since = nil
         end
       else
