@@ -8,6 +8,7 @@ require 'httparty'
 require 'terminal-notifier'
 require 'tmpdir'
 require 'fileutils'
+require 'open3'
 require_relative 'script/lib/unity_editors'
 require_relative 'script/lib/pod_install'
 CLEAN.include '**/.DS_Store'
@@ -104,6 +105,22 @@ PLAY_APP_CREDENTIALS = {
     teak_firebase_app_id: '1:271311759137:android:7c8fd37820c5fab52e4060'
   }
 }.freeze
+
+# signing/debug.keystore's password: from the environment, else 1Password through `op`.
+DEBUG_KEYSTORE_PASSWORD_ENV = 'CLEANROOM_KEYSTORE_PASSWORD'
+DEBUG_KEYSTORE_PASSWORD_REF = 'op://Teakie Claude/Cleanroom Debug Keystore/password'
+
+def debug_keystore_password
+  return ENV[DEBUG_KEYSTORE_PASSWORD_ENV] unless ENV[DEBUG_KEYSTORE_PASSWORD_ENV].to_s.empty?
+
+  password, status = Open3.capture2('op', 'read', DEBUG_KEYSTORE_PASSWORD_REF, err: File::NULL)
+  return password.chomp if status.success? && !password.chomp.empty?
+
+  abort "signing/debug.keystore needs its password: set #{DEBUG_KEYSTORE_PASSWORD_ENV}, or sign in to `op` " \
+        "with access to #{DEBUG_KEYSTORE_PASSWORD_REF}"
+rescue Errno::ENOENT # op isn't installed
+  abort "signing/debug.keystore needs its password: set #{DEBUG_KEYSTORE_PASSWORD_ENV}"
+end
 
 def play_upload?
   ENV.fetch('PLAY_UPLOAD', false).to_s == 'true'
@@ -489,10 +506,9 @@ end
 #
 # Tasks
 #
-# Keeps script/ios-builds' and script/android-builds' output, which outlives the tree's next reset, and
-# the debug keystore, so every local Android build is signed with the same key.
+# Keeps script/ios-builds' and script/android-builds' output, which outlives the tree's next reset.
 task :clean do
-  sh 'git clean -fdx -e /build/ios-builds/ -e /build/android-builds/ -e /debug.keystore', verbose: false unless ci?
+  sh 'git clean -fdx -e /build/ios-builds/ -e /build/android-builds/', verbose: false unless ci?
 end
 
 # Global Xcode state is shared by every worktree and Unity export on this machine.
@@ -739,10 +755,11 @@ namespace :build do
     task local: ANDROID_BUILD_PREREQS do
       write_android_build_assets
 
-      debug_keystore = File.join(PROJECT_PATH, 'debug.keystore')
-      unless File.exist?(debug_keystore)
-        sh "keytool -genkey -v -keystore #{debug_keystore} -alias alias_name -keyalg RSA -keysize 2048 -validity 10000 -storepass pointless -keypass pointless -dname 'CN=Android Debug,O=Android,C=US'", verbose: false
-      end
+      # Shared by every checkout, and listed in Teak SDK - Dev's Android fingerprints, so a local build
+      # verifies for the dev shortlink domain.
+      debug_keystore = File.join(PROJECT_PATH, 'signing', 'debug.keystore')
+      # Unity gets it in its environment: its log records the command line.
+      ENV[DEBUG_KEYSTORE_PASSWORD_ENV] = debug_keystore_password
 
       # A debug-signed upload bundle is only good as a compile check: the first Play upload's key
       # becomes the app's upload key, so the file name says what signed it.
@@ -757,7 +774,8 @@ namespace :build do
 
       print_build_msg 'Android (local/debug-signed)', Args: additional_args
 
-      unity '-buildTarget', 'Android', '-executeMethod', 'BuildPlayer.Android', '--api', TARGET_API, '--keystore', debug_keystore, *additional_args
+      unity '-buildTarget', 'Android', '-executeMethod', 'BuildPlayer.Android', '--api', TARGET_API, '--keystore', debug_keystore,
+            '--keystore-pass-env', DEBUG_KEYSTORE_PASSWORD_ENV, *additional_args
     end
   end
 

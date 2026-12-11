@@ -91,7 +91,8 @@ Assets/Plugins/UnityChannel*
 Assets/FacebookSDK*
 
 # Generated Files
-debug.keystore
+# Left by builds from before signing/debug.keystore
+/debug.keystore
 Unity-iPhone/*
 WebGLBuild*
 Teak.unitypackage

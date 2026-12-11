@@ -205,10 +205,18 @@ public class BuildPlayer
         if (parsedArgs.ContainsKey("keystore")) {
             string keystore = parsedArgs["keystore"] as string;
             Debug.Log("[teak-unity-cleanroom] Signing with key " + keystore);
+            // A keystore with a real password passes it in the environment, named by --keystore-pass-env.
+            string password = "pointless";
+            if (parsedArgs.ContainsKey("keystore-pass-env")) {
+                password = System.Environment.GetEnvironmentVariable(parsedArgs["keystore-pass-env"] as string);
+                if (string.IsNullOrEmpty(password)) {
+                    throw new System.Exception("No keystore password in " + parsedArgs["keystore-pass-env"]);
+                }
+            }
             PlayerSettings.Android.keystoreName = keystore;
-            PlayerSettings.Android.keystorePass = "pointless";
+            PlayerSettings.Android.keystorePass = password;
             PlayerSettings.Android.keyaliasName = "alias_name";
-            PlayerSettings.Android.keyaliasPass = "pointless";
+            PlayerSettings.Android.keyaliasPass = password;
         }
 
         Debug.Log("[teak-unity-cleanroom] Setting AndroidSdkRoot to " + System.Environment.GetEnvironmentVariable("ANDROID_HOME"));
