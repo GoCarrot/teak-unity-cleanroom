@@ -118,7 +118,7 @@ def debug_keystore_password
 
   abort "signing/debug.keystore needs its password: set #{DEBUG_KEYSTORE_PASSWORD_ENV}, or sign in to `op` " \
         "with access to #{DEBUG_KEYSTORE_PASSWORD_REF}"
-rescue Errno::ENOENT # no op
+rescue Errno::ENOENT # op isn't installed
   abort "signing/debug.keystore needs its password: set #{DEBUG_KEYSTORE_PASSWORD_ENV}"
 end
 
