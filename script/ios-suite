@@ -830,10 +830,9 @@ handle_runner = lambda do |action, args, requested_at|
       say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
       sleep wait
     end
-    # The app can die by itself during the delay. Relaunching it then would hide that, so leave it down
-    # and let the loop report it as it would any crash. A console that has ended says so for free;
-    # otherwise the kill's own first process list does, so the kill isn't held up by a check of its own.
-    # That exit is the app's, so its console and pid stay for the report.
+    # The app can die by itself during the delay. Relaunching it would hide that, so leave it down and let
+    # the loop report it. An ended console says so; otherwise the kill's first process list does. The exit
+    # is the app's, so its console and pid stay for the report.
     exit_log, exit_pid = app_log, app_pid
     gone = (app_wait && !app_wait.alive?) || kill_app.call == :gone
     if gone
