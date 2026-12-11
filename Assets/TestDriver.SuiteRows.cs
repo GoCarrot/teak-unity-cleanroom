@@ -77,6 +77,11 @@ public partial class TestDriver {
                     state(value != null && IsNumberEqualTo(read, Convert.ToDouble(value, CultureInfo.InvariantCulture)) ?
                           Test.TestState.Passed : Test.TestState.Failed);
                 }));
+            })
+            // Holds the test open until the relaunch's identify replies, so the next test doesn't act
+            // while users.json is still in flight.
+            .ExpectUserData((object userData, Action<Test.TestState> state) => {
+                state(Test.TestState.Passed);
             });
     }
 
