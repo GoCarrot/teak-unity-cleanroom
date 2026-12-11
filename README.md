@@ -100,10 +100,9 @@ For Android the following environment variables are available:
 
 * `USE_IL2CPP_ON_ANDROID` with 'true' or 'false' defaults to 'true' (IL2CPP + arm64-v8a; set 'false' for a Mono/armeabi-v7a build)
 * `TARGET_API` to set the targetSdkLevel for Android, defaults to 36
-* `PLAY_APP=true` builds as `io.teak.sdk.unity.dev`, the dev app on Google Play, so test purchases work. Needs a license tester account on the device
 * `ANDROID_MINIFY=true` builds a release APK minified by R8. It stays debuggable, so the runners can read Teak's log
 
-Play finds in-app products by the app's package, so only a `PLAY_APP=true` build can buy. It's still a debuggable, debug-signed APK: Play lets a license tester buy in a sideloaded build. iOS, Amazon and WebGL builds refuse `PLAY_APP`.
+A dev Google Play build is `io.teak.sdk.unity.dev`, the dev app on Google Play; iOS and Amazon builds stay `io.teak.app.unity.dev`. Play finds in-app products by the app's package, so only the dev Google Play build can buy, and only on a device signed in to a license tester account. It's still a debuggable, debug-signed APK: Play lets a license tester buy in a sideloaded build.
 
 `MANAGED_STRIPPING=high` (or `low`, `medium`) overrides the managed code stripping level for one Android or iOS build.
 
@@ -254,7 +253,7 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
   * "Property Set Before Backgrounding" (row 1) and "Property Set On Pause" (row 3) work as on iOS: the runner kills the app 4s after the request, relaunches it, and the test reads the profile.
   * "Offline Retry Ladder" (row 5) works as on iOS: the runner cuts the network, and the app asks for it back with `runner online` when Teak schedules the third retry, so the last try lands.
   * "Offline Opt-Out Retry" (row 6) opts out of push with the network cut, waits for Teak's one retry and `request.retry.exhausted`, then asks for the network back and opts push back in.
-* "Play Purchase Reported" buys `io.teak.app.sku.dollar` through Google Play, and only runs in a `PLAY_APP=true` build. A default build doesn't list it, so check that the run's header and `results.json` name `io.teak.sdk.unity.dev` when the purchase should be covered. See [A Play test purchase](#a-play-test-purchase).
+* "Play Purchase Reported" buys `io.teak.app.sku.dollar` through Google Play, so the device needs a license tester account (see [A Play test purchase](#a-play-test-purchase)). Only a dev Google Play build lists it.
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
 ### How an Android run works ###
@@ -265,7 +264,7 @@ The runner acts on `[Test Driver] runner kill-relaunch [delay]` and `runner kill
 
 On `runner offline <seconds>` the runner turns off whichever of Wi-Fi and mobile data are on (`svc wifi disable`, `svc data disable`), and turns them back on when the app logs `runner online`. If the app never asks, they come back after those seconds and the test fails. They also come back when the runner exits. If the runner itself is killed mid-window, check Wi-Fi and mobile data are back on.
 
-Upgrade mode works as it does on iOS (see [How a run works](#how-a-run-works)). Build both APKs with `script/android-builds`, so both carry the upgrade test and are signed with `signing/debug.keystore`: the older one with `--sdk 4.3.17 --editors <one>`, the newer one with `--sdk 4.3.18.beta1` and the same editor. The newer APK's SDK has to be newer than the older one's; on the same version the upgrade test fails. Then run `script/android-suite --apk <newer> --package io.teak.app.unity.dev --upgrade-from <older>` (the package is in each APK's `build-info.json`), or `UPGRADE_FROM=<older APK> rake test:android`. The run starts on the older APK, and the runner passes `upgrade` to the app along with `kill-relaunch`, `kill`, `purchase-sheet` and `offline`. When "Upgrade Keeps Teak State" asks for `upgrade`, the runner kills the app, installs `--apk` over it (`pm install -r`, which keeps the app's data), and launches it. That counts as a kill: the new build's process has 120s from the launch to log. If the install fails, the test fails with the installer's output, on the old build.
+Upgrade mode works as it does on iOS (see [How a run works](#how-a-run-works)). Build both APKs with `script/android-builds`, so both carry the upgrade test and are signed with `signing/debug.keystore`: the older one with `--sdk 4.3.17 --editors <one>`, the newer one with `--sdk 4.3.18.beta1` and the same editor. The newer APK's SDK has to be newer than the older one's; on the same version the upgrade test fails. Then run `script/android-suite --apk <newer> --package io.teak.sdk.unity.dev --upgrade-from <older>` (the package is in each APK's `build-info.json`), or `UPGRADE_FROM=<older APK> rake test:android`. The run starts on the older APK, and the runner passes `upgrade` to the app along with `kill-relaunch`, `kill`, `purchase-sheet` and `offline`. When "Upgrade Keeps Teak State" asks for `upgrade`, the runner kills the app, installs `--apk` over it (`pm install -r`, which keeps the app's data), and launches it. That counts as a kill: the new build's process has 120s from the launch to log. If the install fails, the test fails with the installer's output, on the old build.
 
 If the app's process ends, or comes back as a new one, any other way before the suite finishes, the run stops and the test it was in is marked Crashed (with the crash's logcat lines) or App exited. The rest are marked Not run. A relaunched app that can't resume, or starts the suite over, stops the run as `restarted`. Either way, and after `relaunch_failed`, the test the run was in is marked Failed. An adb call that hangs for 120s also stops the run. As on iOS, a finished run whose test list doesn't match the app's count fails as `bad_test_list`.
 
@@ -275,7 +274,7 @@ If the app's process ends, or comes back as a new one, any other way before the 
 
 "Play Purchase Reported" starts a purchase of `io.teak.app.sku.dollar` through Unity IAP 5 and asks for `purchase-sheet`. Teak's own billing client sees the purchase and sends it to `/me/purchase`. The test passes on the reply to that send, which has to carry `purchase_token`, `product_id`, `price_amount_micros` and `price_currency_code`. Carrot's purchase handler (`MeController#purchase`) records an Android purchase only with all four, and replies 200 either way, so the test fails naming a missing one.
 
-It needs a `PLAY_APP=true` build and a license tester signed in on the device (teak.devices@gmail.com on the Pixel). Play charges a tester nothing.
+It needs the Google Play build (`io.teak.sdk.unity.dev`) and a license tester signed in on the device (teak.devices@gmail.com on the Pixel). Play charges a tester nothing.
 
 For `purchase-sheet` the runner reads Play's screens with `uiautomator` (`script/lib/play_sheet.rb`) for up to 90s:
 
@@ -305,7 +304,7 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 Numbered rows check that player properties survive backgrounding, that requests retry, and (row 8) the Settings link. They're modes on the two runners, so the suite stays off:
 
 * iOS (rows 1, 2, 4, 7, 8): `script/safari-links --app <built .app> --device <udid> --rows 1,2,4,7,8`
-* Android (rows 3, 5, 6): `script/android-suite --apk <apk> --package io.teak.app.unity.dev --rows 3,5,6`
+* Android (rows 3, 5, 6): `script/android-suite --apk <apk> --package io.teak.sdk.unity.dev --rows 3,5,6`
 
 | Row | Platform | What happens | Passes when |
 | --- | --- | --- | --- |

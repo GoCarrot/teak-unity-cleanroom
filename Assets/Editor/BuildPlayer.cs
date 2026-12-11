@@ -192,6 +192,15 @@ public class BuildPlayer
             PlayerSettings.Android.bundleVersionCode = versionCode;
         }
 
+        // Android package: Google Play and Amazon builds differ, so it's set per build.
+        string androidId = GetStringArg(parsedArgs, "android-id", null);
+        if (androidId != null) {
+            Debug.Log("[teak-unity-cleanroom] Setting Android package to " + androidId);
+            string previousId = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android);
+            restoreAfterBuild += () => PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, previousId);
+            PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, androidId);
+        }
+
         // Target API Level
         int targetApiVersion = 0;
         if (parsedArgs.ContainsKey("api") && System.Int32.TryParse(parsedArgs["api"] as string, out targetApiVersion)) {

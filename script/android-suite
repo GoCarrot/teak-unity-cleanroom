@@ -16,7 +16,7 @@
 # With --upgrade-from, the run starts on that older APK, and "runner upgrade" gets --apk installed over
 # it, keeping the app's data, before the app is launched again.
 #
-#   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.app.unity.dev [--serial SERIAL]
+#   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.sdk.unity.dev [--serial SERIAL]
 #
 # Needs a development build, which writes Teak's log lines to logcat. Exit status: 0 all passed,
 # 1 a test failed, 2 the run didn't finish (install or uninstall failed, crash, exit, timeout,
