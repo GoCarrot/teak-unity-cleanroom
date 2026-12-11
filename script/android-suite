@@ -50,9 +50,8 @@ REDISPLAY_TIMEOUT = 60
 REDISPLAY_OPEN_WAIT = 10
 SYSTEMUI = 'com.android.systemui/.SystemUIService'
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
-# What this runner can do when a test asks with "[Test Driver] runner <action>" is RUNNER_ACTIONS. The
-# app gets that list, and the run's id, as intent extras on every launch the runner makes
-# (RunnerConfig.cs). These are the actions that kill the app; its next process carries on the suite.
+# The actions that kill the app; its next process carries on the suite. The app gets RUNNER_ACTIONS and
+# the run's id as intent extras on every launch the runner makes (RunnerConfig.cs).
 KILLING_ACTIONS = %w[kill-relaunch kill upgrade].freeze
 # These leave the app running, so its exit is still the app's own. A cold tap-link kills; see kills?.
 OTHER_ACTIONS = %w[purchase-sheet tap-link].freeze
