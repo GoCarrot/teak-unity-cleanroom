@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
 
-#if UNITY_IOS && !TEAK_NOT_AVAILABLE
-// Links tapped in Safari, from safari-links/suite.html, which script/ios-suite serves. A cold tap
-// has the app killed first, so the link launches it; a warm one taps while it runs.
+#if (UNITY_IOS || UNITY_ANDROID) && !TEAK_NOT_AVAILABLE
+// Links tapped in Safari or Chrome, from safari-links/suite.html, which script/ios-suite and
+// script/android-suite serve. A cold tap has the app killed first, so the link launches it; a warm
+// one taps while it runs.
 //
 // Both links carry one reward from the "Rewarded Test Link" on Teak SDK - Dev. Each run is a new
 // player (see RunnerConfig), so the run's first claim is granted and every later one is already

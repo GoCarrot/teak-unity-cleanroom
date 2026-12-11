@@ -691,11 +691,7 @@ public partial class TestDriver : UnityEngine.MonoBehaviour {
             if (RunnerConfig.Can("upgrade")) {
                 tests.Insert(tests.FindIndex(t => t.Name == "Push Notification Permission") + 1, this.UpgradeTest());
             }
-#endif
-#if UNITY_IOS && !TEAK_NOT_AVAILABLE
             tests.InsertRange(tests.FindIndex(t => t.Name == "Resume After Kill") + 1, this.LinkTests());
-#endif
-#if (UNITY_IOS || UNITY_ANDROID) && !TEAK_NOT_AVAILABLE
             tests.InsertRange(tests.FindIndex(t => t.Name == "Notification with Emoji") + 1, this.NotificationRewardTests());
 #endif
 #if (UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR && !TEAK_NOT_AVAILABLE

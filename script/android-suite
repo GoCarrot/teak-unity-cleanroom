@@ -7,11 +7,12 @@
 # what the suite can't do itself: the notification permission prompt, tapping each notification
 # Teak displays, and coming back from Settings. A test that logs "[Test Driver] runner kill" or
 # "runner kill-relaunch [delay]" gets the app killed (and, for kill-relaunch, launched again), and the
-# suite carries on in the new process. "runner offline <seconds>" turns Wi-Fi and mobile data off until
-# the app logs "runner online", or for those seconds at most. "runner purchase-sheet" gets Google
-# Play's purchase sheet confirmed, on a license tester's test card only (lib/play_sheet.rb). If the
-# app's process ends any other way before the suite completes, the running test is marked Crashed or
-# App exited.
+# suite carries on in the new process. "runner tap-link <cold|warm> <label>" taps that link on
+# safari-links/suite.html in Chrome, which this script serves to the device over adb reverse; cold kills
+# the app first. "runner offline <seconds>" turns Wi-Fi and mobile data off until the app logs "runner
+# online", or for those seconds at most. "runner purchase-sheet" gets Google Play's purchase sheet
+# confirmed, on a license tester's test card only (lib/play_sheet.rb). If the app's process ends any
+# other way before the suite completes, the running test is marked Crashed or App exited.
 #
 # With --upgrade-from, the run starts on that older APK, and "runner upgrade" gets --apk installed over
 # it, keeping the app's data, before the app is launched again.
@@ -19,17 +20,20 @@
 #   script/android-suite --apk teak-unity-cleanroom.apk --package io.teak.sdk.unity.dev [--serial SERIAL]
 #
 # Needs a development build, which writes Teak's log lines to logcat. Exit status: 0 all passed,
-# 1 a test failed, 2 the run didn't finish (install or uninstall failed, crash, exit, timeout,
-# logcat ended, adb hung, bad arguments, the app started the suite over or never came back after a
-# kill) or the test list read doesn't match the app's count.
+# 1 a test failed, 2 the run didn't finish (install or uninstall failed, the link page didn't come
+# up, crash, exit, timeout, logcat ended, adb hung, bad arguments, the app started the suite over or
+# never came back after a kill) or the test list read doesn't match the app's count.
 
+require 'cgi'
 require 'fileutils'
 require 'json'
+require 'net/http'
 require 'open3'
 require 'optparse'
 require 'rexml/document'
 require 'time'
 require_relative 'lib/device_rows'
+require_relative 'lib/link_page'
 require_relative 'lib/play_sheet'
 require_relative 'lib/suite_log'
 require_relative 'lib/suite_pid'
@@ -47,17 +51,27 @@ REDISPLAY_TIMEOUT = 60
 REDISPLAY_OPEN_WAIT = 10
 SYSTEMUI = 'com.android.systemui/.SystemUIService'
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
-# The runner actions that kill the app; its next process carries on the suite. Any other leaves it
-# running, so its exit is still the app's own.
+# The actions that kill the app; its next process carries on the suite. The app gets RUNNER_ACTIONS and
+# the run's id as intent extras on every launch the runner makes (RunnerConfig.cs).
 KILLING_ACTIONS = %w[kill-relaunch kill upgrade].freeze
+# These leave the app running, so its exit is still the app's own. A cold tap-link kills; see kills?.
+OTHER_ACTIONS = %w[purchase-sheet offline tap-link].freeze
 # How long Play's purchase sheet has to show up and the purchase to go through.
 PURCHASE_SHEET_SECONDS = 90
 # A kill has landed once the process is gone, which takes well under a second.
 KILL_SECONDS = 10
 # After a bare kill, how long the app may stay down before something (a notification tap) launches it.
 RELAUNCH_BY = 120
+CHROME = 'com.android.chrome'
+# How long a tapped link has to bring the app up: in front for a warm tap, a new process for a cold one.
+TAP_OPEN_WAIT = 30
+# Older dev builds, and Amazon dev builds, are this package. It's the same Teak app, with the same
+# teak<app id> scheme, so with both installed a custom-scheme link asks which to open.
+OLD_DEV_PACKAGE = 'io.teak.app.unity.dev'
+# How long to wait for Android to verify the app's link domains after installing it.
+LINK_VERIFY_WAIT = 15
 
-options = { timeout: 2400, installer: 'com.android.vending', trials: 5 }
+options = { timeout: 2400, installer: 'com.android.vending', trials: 5, port: 8406 }
 OptionParser.new do |o|
   o.banner = 'Usage: script/android-suite --apk APK --package NAME [options]'
   o.on('--apk PATH', 'Built APK to install') { |v| options[:apk] = File.expand_path(v) }
@@ -69,6 +83,7 @@ OptionParser.new do |o|
   o.on('--installer NAME', "Installer ref (default #{options[:installer]})") { |v| options[:installer] = v }
   o.on('--rows LIST', Array, 'Run these device-run rows instead of the suite') { |v| options[:rows] = v.map { |r| Integer(r) } }
   o.on('--trials N', Integer, "Trials per backgrounding row (default #{options[:trials]})") { |v| options[:trials] = v }
+  o.on('--port PORT', Integer, "Port for the link page, on this Mac and the device (default #{options[:port]})") { |v| options[:port] = v }
   o.on('--timeout SECONDS', Integer, "Whole-run cap (default #{options[:timeout]})") { |v| options[:timeout] = v }
   o.on('--out DIR', 'Where logs and results go (default build/android-suite/<time>)') { |v| options[:out] = File.expand_path(v) }
 end.parse!
@@ -85,10 +100,7 @@ usage_error "--upgrade-from isn't a file: #{options[:upgrade_from]}" if options[
 ADB = ['adb', *(options[:serial] ? ['-s', options[:serial]] : [])].freeze
 PACKAGE = options[:package]
 INSTALLER = options[:installer]
-# What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the run's
-# list, and the run's id, as intent extras on every launch the runner makes (RunnerConfig.cs).
-RUNNER_ACTIONS = ((options[:upgrade_from] ? KILLING_ACTIONS : KILLING_ACTIONS - ['upgrade']) +
-                  %w[purchase-sheet offline]).freeze
+RUNNER_ACTIONS = ((options[:upgrade_from] ? KILLING_ACTIONS : KILLING_ACTIONS - ['upgrade']) + OTHER_ACTIONS).freeze
 
 ADB_TIMEOUT = 120
 
@@ -321,6 +333,108 @@ def alive?(pid)
   adb('shell', 'pidof', PACKAGE).split.include?(pid)
 end
 
+# Whether a runner request ends the app's process, so the next new process carries the suite on. A
+# cold link tap kills the app first; a warm one leaves it running.
+def kills?(action, args)
+  KILLING_ACTIONS.include?(action) || (action == 'tap-link' && args.to_s.start_with?('cold '))
+end
+
+# Each link domain's verification state for the app, from pm get-app-links.
+def link_domain_states
+  adb('shell', 'pm', 'get-app-links', PACKAGE)
+    .lines.drop_while { |l| !l.include?('Domain verification state:') }.drop(1)
+    .map { |l| l.match(/\A\s+(\S+): (\S+)\s*\z/) }.take_while(&:itself).to_h(&:captures)
+end
+
+# Chrome opens a link in the app only once Android has verified the app for its domain. Logs each
+# domain's verification state, so a run shows why the shortlink tests failed when one isn't verified.
+# Android verifies after the install returns, so it waits up to LINK_VERIFY_WAIT for a state.
+def log_link_domains
+  states = link_domain_states
+  LINK_VERIFY_WAIT.times do
+    break unless states.value?('none')
+
+    sleep 1
+    states = link_domain_states
+  end
+  say 'no link domains read from pm get-app-links' if states.empty?
+  states.each do |domain, state|
+    say "link domain #{domain}: #{state}#{" (still pending after #{LINK_VERIFY_WAIT}s)" if state == 'none'}"
+  end
+end
+
+# Serves the link page on this Mac, bound to localhost, and maps the device's port to it, so Chrome
+# reaches it over USB. The URL, or nil when this run's own server isn't the one serving it (LinkPage).
+def serve_link_page(port, log_path)
+  server = LinkPage.serve(port: port, bind: '127.0.0.1', log_path: log_path)
+  return nil unless server
+
+  at_exit { LinkPage.stop(server) }
+  adb('reverse', "tcp:#{port}", "tcp:#{port}")
+  at_exit do
+    adb('reverse', '--remove', "tcp:#{port}")
+  rescue AdbHung
+    nil
+  end
+  "http://localhost:#{port}/#{LinkPage::PAGE}"
+end
+
+# Chrome's DevTools socket on the device, forwarded to a free port on this Mac. Its /json list gives
+# each tab's URL and title, which is how the runner reads where the link page drew its links.
+def forward_devtools
+  port = adb('forward', 'tcp:0', 'localabstract:chrome_devtools_remote').strip
+  return nil unless port.match?(/\A\d+\z/)
+
+  at_exit do
+    adb('forward', '--remove', "tcp:#{port}")
+  rescue AdbHung
+    nil
+  end
+  port
+end
+
+# Where the link page in Chrome drew its links, from its title (safari-links/suite.html sets it):
+# { 'ratio' => device pixels per CSS pixel, 'links' => { label => [x, y] } } in CSS pixels, or nil.
+def link_positions(devtools_port, url)
+  body = Net::HTTP.start('localhost', devtools_port, open_timeout: 5, read_timeout: 5) { |http| http.get('/json').body }
+  title = JSON.parse(body).find { |t| t['url'] == url }&.dig('title')
+  json = title && CGI.unescapeHTML(title)[/\{.*\}/]
+  json && JSON.parse(json)
+rescue SystemCallError, IOError, Timeout::Error, JSON::ParserError
+  nil
+end
+
+# Opens the link page in Chrome and taps the link labelled label. Nil once tapped, or why it couldn't.
+# Chrome keeps the page itself out of uiautomator's dump, so the link's place comes from the page, and
+# where the page starts on screen from the bottom of Chrome's toolbar.
+def tap_link(page_url, devtools_port, label)
+  return "can't reach Chrome's DevTools socket" unless devtools_port
+
+  wake
+  # A fresh URL each time, so the page loads and sets its title again. Chrome reuses the tab it opened
+  # for the same application id.
+  url = "#{page_url}?t=#{(Time.now.to_f * 1000).to_i}"
+  adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url,
+      '--es', 'com.android.browser.application_id', 'android-suite', CHROME)
+  15.times do
+    sleep 1
+    next unless focused_window.start_with?(CHROME)
+
+    positions = link_positions(devtools_port, url)
+    at = positions&.dig('links', label)
+    next unless at
+
+    toolbar = (doc = ui_dump) && REXML::XPath.first(doc, %(//node[@resource-id="#{CHROME}:id/control_container"]))
+    next unless toolbar
+
+    _, _, _, top = toolbar.attributes['bounds'].scan(/\d+/).map(&:to_i)
+    ratio = positions['ratio'].to_f
+    adb('shell', 'input', 'tap', (at[0] * ratio).round.to_s, (top + (at[1] * ratio)).round.to_s)
+    return nil
+  end
+  "no \"#{label}\" link found in Chrome; is Chrome set up on the device?"
+end
+
 # Which of Wi-Fi and mobile data are on, for radios_off and radios_on.
 def radios_up
   { 'wifi' => 'wifi_on', 'data' => 'mobile_data' }.select do |_, setting|
@@ -367,12 +481,17 @@ begin
   first_apk = options[:upgrade_from] || options[:apk]
   say options[:upgrade_from] ? "installing the build to upgrade from, #{first_apk}" : 'installing app'
   adb('uninstall', PACKAGE)
+  if PACKAGE != OLD_DEV_PACKAGE && adb('shell', 'pm', 'list', 'packages', OLD_DEV_PACKAGE).lines.any? { |l| l.strip == "package:#{OLD_DEV_PACKAGE}" }
+    adb('uninstall', OLD_DEV_PACKAGE)
+    say "uninstalled #{OLD_DEV_PACKAGE}, which shares the app's custom scheme"
+  end
   # A build signed with another key can't install over the old one, so the uninstall has to have worked.
   stop_before_suite(out_dir, options, :uninstall_failed, "#{PACKAGE} is still installed after adb uninstall") if installed?
   install = install_apk(first_apk)
   stop_before_suite(out_dir, options, :install_failed, "install failed: #{install}") unless install.include?('Success')
   # An older APK with another package installs fine, but it isn't the app --apk upgrades.
   stop_before_suite(out_dir, options, :install_failed, "#{first_apk} didn't install #{PACKAGE}") unless installed?
+  log_link_domains
 
   adb('logcat', '-c')
 rescue AdbHung => e
@@ -457,14 +576,29 @@ if options[:rows]
   exit(passed ? 0 : 1)
 end
 
+begin
+  page_url = serve_link_page(options[:port], File.join(out_dir, 'server.log'))
+rescue AdbHung => e
+  stop_before_suite(out_dir, options, :adb_hung, e.message)
+end
+unless page_url
+  stop_before_suite(out_dir, options, :link_page_failed,
+                    "this run's link page server didn't come up on port #{options[:port]}: is another server on it, " \
+                    "or is webrick missing (gem install webrick)? See #{File.join(out_dir, 'server.log')}")
+end
+say "link page #{page_url}"
+devtools_port = forward_devtools
+say "Chrome's DevTools socket isn't there, so the link tests will fail" unless devtools_port
+
 suite = SuiteLog.new
 # Which process the suite is in. A [Test Driver] line from another one means the app died and came
 # back, which would start the suite over, unless the runner killed it for a test.
 pids = SuitePid.new
 # While a kill the runner made is open: when to launch the app if nothing else has (a bare kill), and
 # when to give up on it coming back. For a bare kill, the app's notifications already in the shade, so
-# the one the test scheduled is the one that's new.
-Handoff = Struct.new(:launch_at, :give_up_at, :posted)
+# the one the test scheduled is the one that's new. A missed launch fails the test with note, when there
+# is one.
+Handoff = Struct.new(:launch_at, :give_up_at, :posted, :note)
 handoff = nil
 # Off once the run has an outcome, so a late "runner" line can't relaunch the app.
 acting = true
@@ -507,8 +641,25 @@ handle_runner = lambda do |action, args, requested_at, pid|
     restore_network.call
     return
   end
-  unless KILLING_ACTIONS.include?(action)
+
+  unless KILLING_ACTIONS.include?(action) || OTHER_ACTIONS.include?(action)
     say "no runner action \"#{action}\", the test will time out"
+    return
+  end
+
+  mode, label = args.to_s.split(' ', 2) if action == 'tap-link'
+  if action == 'tap-link' && mode != 'cold'
+    say "tapping \"#{label}\" in Chrome, the app running behind it"
+    if (why = tap_link(page_url, devtools_port, label))
+      say why
+      suite.fail_current(why)
+    end
+    # Chrome isn't left on top for the next test.
+    unless TAP_OPEN_WAIT.times.any? { focused_window.include?(PACKAGE) || (sleep(1) && false) }
+      say "the app isn't in front #{TAP_OPEN_WAIT}s after the tap, bringing it back"
+      suite.fail_current("the tap didn't bring the app to the front") unless why
+      launch_app(run_id)
+    end
     return
   end
 
@@ -526,6 +677,8 @@ handle_runner = lambda do |action, args, requested_at, pid|
       say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
       sleep wait
     end
+  elsif action == 'tap-link'
+    say "killing the app, a tap on \"#{label}\" in Chrome launches it"
   else
     # Something the test does next launches it: a notification it scheduled, tapped.
     say 'killing the app, a notification tap opens it'
@@ -559,8 +712,20 @@ handle_runner = lambda do |action, args, requested_at, pid|
     launch_app(run_id)
     # From here, so a slow install doesn't use up the wait for the app.
     handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
+  elsif action == 'tap-link'
+    why = tap_link(page_url, devtools_port, label)
+    if why
+      say why
+      suite.fail_current(why)
+    end
+    # A tap that didn't launch the app gets it launched, so the test fails on what's missing. A failed
+    # tap has already failed it.
+    handoff = Handoff.new(Time.now + TAP_OPEN_WAIT, nil, nil, why ? nil : "the tap didn't launch the app")
   else
-    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil, posted)
+    # If the runner has to launch it, the test can't show what launched the app, so it can't pass on
+    # what happens after.
+    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil, posted,
+                          "nothing launched the app in #{RELAUNCH_BY}s after the kill, so the runner did")
   end
 end
 
@@ -623,7 +788,7 @@ host = Thread.new do
       handle_runner.call(action, args, requested_at, pid)
     in nil
       # After a bare kill, the notification that's to launch the app is tapped once it's in the shade.
-      open_kill = pids.handoff? && handoff&.launch_at ? handoff : nil
+      open_kill = pids.handoff? && handoff&.posted ? handoff : nil
       new_ids = open_kill ? posted_notification_ids - open_kill.posted : []
       # A tap that misses (no row drawn yet) is tried again on the next pass.
       if !new_ids.empty? && tap_newest_notification
@@ -661,7 +826,7 @@ reader = Thread.new do
         suite.feed(line)
         request = acting && SuiteLog.runner_request(line)
         if request
-          if KILLING_ACTIONS.include?(request.first)
+          if kills?(*request.first(2))
             # Before the host acts, so the coming exit isn't read as the app's own.
             handoff = nil
             pids.handoff!
@@ -712,8 +877,7 @@ until outcome
     open_handoff = pids.handoff? ? handoff : nil
     if open_handoff&.launch_at && Time.now >= open_handoff.launch_at
       say 'nothing launched the app after the kill, launching it'
-      # The test then can't show what launched the app, so it can't pass on what happens after.
-      suite.fail_current("nothing launched the app in #{RELAUNCH_BY}s after the kill, so the runner did")
+      suite.fail_current(open_handoff.note) if open_handoff.note
       launch_app(run_id)
       handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
     end

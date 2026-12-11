@@ -7,8 +7,24 @@
   li { margin: 1.2em 0; }
 </style>
 <h1>Teak suite links</h1>
-<p>script/ios-suite taps these. The link text is what a test asks for; keep it in step with Assets/TestDriver.Links.cs.</p>
+<p>script/ios-suite and script/android-suite tap these. The link text is what a test asks for; keep it in step with Assets/TestDriver.Links.cs.</p>
 <ul>
   <li><a href="https://teak-dev.freechips.link/c204968324">Rewarded Shortlink</a></li>
   <li><a href="teak613659812345256:///?teak_rewardlink_id=668279&amp;teak_rewardlink_name=Rewarded+Test+Link&amp;teak_channel_name=generic_link&amp;teak_reward_id=2130742621130457088">Rewarded Custom Scheme</a></li>
 </ul>
+<script>
+  // Chrome on Android keeps the page out of uiautomator's dump, so script/android-suite finds each link
+  // from the title: its centre in CSS pixels, and the pixel ratio.
+  function publish() {
+    var links = {};
+    document.querySelectorAll('a').forEach(function (a) {
+      var r = a.getBoundingClientRect();
+      links[a.textContent] = [r.left + r.width / 2, r.top + r.height / 2];
+    });
+    document.title = 'Teak suite links ' + JSON.stringify({ ratio: window.devicePixelRatio, links: links });
+  }
+  publish();
+  addEventListener('load', publish);
+  addEventListener('resize', publish);
+  addEventListener('scroll', publish);
+</script>
