@@ -65,9 +65,9 @@ RELAUNCH_BY = 120
 CHROME = 'com.android.chrome'
 # How long a tapped link has to bring the app up: in front for a warm tap, a new process for a cold one.
 TAP_OPEN_WAIT = 30
-# Builds of the same Teak app share its teak<app id> scheme, so with both installed a custom-scheme link
-# asks which to open. The dev app and the dev Play app (PLAY_APP=true) are one Teak app.
-SAME_TEAK_APP = { 'io.teak.app.unity.dev' => 'io.teak.sdk.unity.dev', 'io.teak.sdk.unity.dev' => 'io.teak.app.unity.dev' }.freeze
+# Older dev builds, and Amazon dev builds, are this package. It's the same Teak app, with the same
+# teak<app id> scheme, so with both installed a custom-scheme link asks which to open.
+OLD_DEV_PACKAGE = 'io.teak.app.unity.dev'
 
 options = { timeout: 2400, installer: 'com.android.vending', trials: 5, port: 8406 }
 OptionParser.new do |o|
@@ -337,21 +337,14 @@ def kills?(action, args)
   KILLING_ACTIONS.include?(action) || (action == 'tap-link' && args.to_s.start_with?('cold '))
 end
 
-# Chrome opens a link in the app only once Android lets the app handle its domain. A local build is
-# signed with its checkout's own debug.keystore, which the domain's assetlinks.json doesn't list, so
-# verification fails; approving the domain for the device's user stands in for it. Logs each domain's
-# verification state, and which ones it approved.
-def approve_link_domains
+# Chrome opens a link in the app only once Android has verified the app for its domain. Logs each
+# domain's verification state, so a run shows why the shortlink tests failed when one isn't verified.
+def log_link_domains
   states = adb('shell', 'pm', 'get-app-links', PACKAGE)
            .lines.drop_while { |l| !l.include?('Domain verification state:') }.drop(1)
            .map { |l| l.match(/\A\s+(\S+): (\S+)\s*\z/) }.take_while(&:itself).to_h(&:captures)
   say 'no link domains read from pm get-app-links' if states.empty?
   states.each { |domain, state| say "link domain #{domain}: #{state}" }
-  unverified = states.reject { |_, state| state == 'verified' }.keys
-  return if unverified.empty?
-
-  adb('shell', 'pm', 'set-app-links-user-selection', '--user', 'cur', '--package', PACKAGE, 'true', *unverified)
-  say "approved #{unverified.join(', ')} for the app on this device"
 end
 
 # Serves the link page on this Mac, bound to localhost, and maps the device's port to it, so Chrome
@@ -472,9 +465,9 @@ begin
   first_apk = options[:upgrade_from] || options[:apk]
   say options[:upgrade_from] ? "installing the build to upgrade from, #{first_apk}" : 'installing app'
   adb('uninstall', PACKAGE)
-  if (other = SAME_TEAK_APP[PACKAGE]) && adb('shell', 'pm', 'list', 'packages', other).lines.any? { |l| l.strip == "package:#{other}" }
-    adb('uninstall', other)
-    say "uninstalled #{other}, which shares the app's custom scheme"
+  if PACKAGE != OLD_DEV_PACKAGE && adb('shell', 'pm', 'list', 'packages', OLD_DEV_PACKAGE).lines.any? { |l| l.strip == "package:#{OLD_DEV_PACKAGE}" }
+    adb('uninstall', OLD_DEV_PACKAGE)
+    say "uninstalled #{OLD_DEV_PACKAGE}, which shares the app's custom scheme"
   end
   # A build signed with another key can't install over the old one, so the uninstall has to have worked.
   stop_before_suite(out_dir, options, :uninstall_failed, "#{PACKAGE} is still installed after adb uninstall") if installed?
@@ -482,7 +475,7 @@ begin
   stop_before_suite(out_dir, options, :install_failed, "install failed: #{install}") unless install.include?('Success')
   # An older APK with another package installs fine, but it isn't the app --apk upgrades.
   stop_before_suite(out_dir, options, :install_failed, "#{first_apk} didn't install #{PACKAGE}") unless installed?
-  approve_link_domains
+  log_link_domains
 
   adb('logcat', '-c')
 rescue AdbHung => e
