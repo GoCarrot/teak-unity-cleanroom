@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 
@@ -16,6 +17,8 @@ public partial class TestDriver {
 //        to /me/purchase with no call from the game, and get a reply.
 //   SK2: bought through Unity IAP 5, which hands the transaction to ReportStoreKit2Transaction
 //        (TestDriver.cs). Teak has to send it, with its JWS, and get a reply. IAP 5 builds only.
+//        Unity IAP 5 can re-deliver SK1's transaction, which Teak then reports with a JWS too, so the
+//        send has to be for a transaction no earlier test reported.
     [DllImport("__Internal")]
     private static extern void TeakCleanroomSK1Purchase(string productId);
 
@@ -38,7 +41,7 @@ public partial class TestDriver {
                     this.FailCurrentTest("the purchase was canceled");
                     return;
                 }
-                state(this.PurchaseReplied(logEvent, (payload) => this.IsAppleSend(payload, false)) ? Test.TestState.Passed : Test.TestState.Pending);
+                state(this.PurchaseReplied(logEvent, this.IsSK1Send) ? Test.TestState.Passed : Test.TestState.Pending);
             })
             .BeforeFinished((Action<Test.TestState> state) => {
                 state(this.testContext.ContainsKey("sk1Seen") ? Test.TestState.Passed : Test.TestState.Failed);
@@ -60,7 +63,7 @@ public partial class TestDriver {
                 if ("purchase.report_storekit2".Equals(logEvent.EventType)) {
                     this.testContext["sk2Reported"] = true;
                 }
-                state(this.PurchaseReplied(logEvent, (payload) => this.IsAppleSend(payload, true)) ? Test.TestState.Passed : Test.TestState.Pending);
+                state(this.PurchaseReplied(logEvent, this.IsSK2Send) ? Test.TestState.Passed : Test.TestState.Pending);
             })
             .BeforeFinished((Action<Test.TestState> state) => {
                 state(this.testContext.ContainsKey("sk2Reported") ? Test.TestState.Passed : Test.TestState.Failed);
@@ -71,6 +74,49 @@ public partial class TestDriver {
     // An SK2 report carries the transaction's JWS and an SK1 one doesn't, which is how they differ.
     bool IsAppleSend(Dictionary<string, object> payload, bool storeKit2) {
         return payload.ContainsKey("jws_representation") == storeKit2 && this.testPurchaseAppleSku.Equals(payload.GetValueOrDefault("product_id"));
+    }
+
+    // Transactions an earlier purchase test reported, for the whole run. Kept in memory only: SK1 and
+    // SK2 run back to back with no relaunch between them.
+    HashSet<string> ReportedAppleTransactions {
+        get {
+            HashSet<string> ids = this.globalContext.GetValueOrDefault("reportedAppleTransactions") as HashSet<string>;
+            if (ids == null) {
+                ids = new HashSet<string>();
+                this.globalContext["reportedAppleTransactions"] = ids;
+            }
+            return ids;
+        }
+    }
+
+    // The JSON reader may hand the id back as a number, so compare it as text.
+    static string TransactionId(Dictionary<string, object> payload) {
+        object id = payload.GetValueOrDefault("transaction_identifier");
+        return id == null ? null : Convert.ToString(id, CultureInfo.InvariantCulture);
+    }
+
+    bool IsSK1Send(Dictionary<string, object> payload) {
+        if (!this.IsAppleSend(payload, false)) {
+            return false;
+        }
+        string transaction = TransactionId(payload);
+        if (transaction != null) {
+            this.ReportedAppleTransactions.Add(transaction);
+        }
+        return true;
+    }
+
+    // A report of a transaction an earlier test made isn't this test's purchase; keep waiting for one.
+    bool IsSK2Send(Dictionary<string, object> payload) {
+        if (!this.IsAppleSend(payload, true)) {
+            return false;
+        }
+        string transaction = TransactionId(payload);
+        if (transaction != null && this.ReportedAppleTransactions.Contains(transaction)) {
+            UnityEngine.Debug.Log("[Test Driver] SK2 report of " + transaction + " is an earlier test's transaction, not this test's");
+            return false;
+        }
+        return true;
     }
 #else
     // Google Play, bought through Unity IAP 5 on a license tester's test card; the runner confirms
