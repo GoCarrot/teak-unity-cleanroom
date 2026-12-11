@@ -4,7 +4,7 @@
 
 `rake package:copy package:import config:all build:android:local install:android`
 
-Signs with `signing/debug.keystore`, committed and shared by every checkout — no KMS or aws-vault needed. Its password comes from `CLEANROOM_KEYSTORE_PASSWORD`, else `op read 'op://Teakie Claude/Cleanroom Debug Keystore/password'`. Swap `package:copy` for `package:download` to pull from CDN instead of `../teak-unity`.
+Signs with `signing/debug.keystore`, committed and shared by every checkout — no KMS or aws-vault needed. Its password comes from `CLEANROOM_KEYSTORE_PASSWORD`, else `op read 'op://Teakie Claude/Cleanroom Debug Keystore/password'`. For the `op` path, export `OP_SERVICE_ACCOUNT_TOKEN` in the same command as the rake run (see Vault items in teak-hq's CLAUDE.md). Swap `package:copy` for `package:download` to pull from CDN instead of `../teak-unity`.
 
 ## Google Play upload build
 

@@ -138,7 +138,7 @@ To check a newer build installs over an older one, build the older APK with `--s
 * Per editor it runs `package:download package:import config:all build:android:local`, so it needs no AWS credentials.
 * The build settings in its environment (`BUILD_TYPE`, `USE_IL2CPP_ON_ANDROID`, `MANAGED_STRIPPING`, ...) reach every build.
 * Commit first, as for `ios-builds`.
-* Every APK is signed with `signing/debug.keystore`, which is committed, so an APK from any checkout installs over another. Its password comes from `CLEANROOM_KEYSTORE_PASSWORD`, or `op` when that's unset: the "Cleanroom Debug Keystore" item in 1Password.
+* Every APK is signed with `signing/debug.keystore`, which is committed, so an APK from any checkout installs over another. Its password comes from `CLEANROOM_KEYSTORE_PASSWORD`, or `op` when that's unset: the "Cleanroom Debug Keystore" item in the Teakie Claude vault, which only agents can read. Without access to that vault, get the password from someone who has it and set `CLEANROOM_KEYSTORE_PASSWORD`.
 * Each APK lands in `build/android-builds/<time>/<unity>/` with a `build-info.json`: cleanroom SHA, Unity, Teak SDK, build type, the package read from the APK, and the signing certificate's SHA-256. `rake clean` leaves `build/android-builds/` alone.
 * It stops at the first editor that fails and prints the end of its log. At the end it prints a `script/android-suite` line for each APK, and a warning if they're signed with different keys.
 
