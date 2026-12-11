@@ -8,6 +8,7 @@ require 'httparty'
 require 'terminal-notifier'
 require 'tmpdir'
 require 'fileutils'
+require 'open3'
 require_relative 'script/lib/unity_editors'
 require_relative 'script/lib/pod_install'
 CLEAN.include '**/.DS_Store'
@@ -93,11 +94,12 @@ TEAK_CREDENTIALS = {
     adm_key: 'eyJhbGciOiJSU0EtU0hBMjU2IiwidmVyIjoiMSJ9.eyJ2ZXIiOiIzIiwiZW5kcG9pbnRzIjp7ImF1dGh6IjoiaHR0cHM6Ly93d3cuYW1hem9uLmNvbS9hcC9vYSIsInRva2VuRXhjaGFuZ2UiOiJodHRwczovL2FwaS5hbWF6b24uY29tL2F1dGgvbzIvdG9rZW4ifSwiY2xpZW50SWQiOiJhbXpuMS5hcHBsaWNhdGlvbi1vYTItY2xpZW50LmE0NGU4Yzc5ODQ3ODQ3ODE4NzU1ZWU4YjliNDI2ZDgyIiwiYXBwRmFtaWx5SWQiOiJhbXpuMS5hcHBsaWNhdGlvbi43OGUwMmEwZGM5ZGI0ZTRhODRiNmUyYTk5NWY3NDhmMCIsImlzcyI6IkFtYXpvbiIsInR5cGUiOiJBUElLZXkiLCJwa2ciOiJpby50ZWFrLmFwcC51bml0eS5wcm9kIiwiYXBwVmFyaWFudElkIjoiYW16bjEuYXBwbGljYXRpb24tY2xpZW50LjJiMzA2ODM2Yjk3MzRmYjNhZTA0NzVhYWM0ZmFjZTVjIiwidHJ1c3RQb29sIjpudWxsLCJhcHBzaWdTaGEyNTYiOiJGQjoxMTo3NjowQToxRDo1Nzo3QjpBMjo4RDpGNjpERDo4NDpDODo2NzpGNzpFMTozRjpEQjo3NToyQjoyRTpCQzozNjo3NTo5QTo2Qjo5MDo3MDpDNjowQzo5QTpBOCIsImFwcHNpZyI6IjQ1OkI1OjVEOkM0OjI5OjNFOjREOjc5OjAwOkUwOjg0OjZGOjQ5OkRCOjZCOjgwIiwiYXBwSWQiOiJhbXpuMS5hcHBsaWNhdGlvbi1jbGllbnQuMmIzMDY4MzZiOTczNGZiM2FlMDQ3NWFhYzRmYWNlNWMiLCJpZCI6IjY4MjFhZWIyLWQ1Y2UtNDVjOS1hMDUyLTBhOWYwMGJkNTUyMCIsImlhdCI6IjE1OTg5MDc2MjUwMjUifQ==.G/ShmiPOBiKOKCoTVKdec+INUZIdOlZRB8CeZRzz4LVSMGJkzzkapZAl7/aQ8khk5PuQVpMbQqhcSEjYhhvBlXzkW0XlqJHKQ4viA30sF5e2wbo62UINL38/6TQKj7m1bre/JEfTupnWnxHHib6sL0T4iYRO7pteeg9PFKDanlC+CFBY29XWWzypE6cfrWY/rsXazCUF2Tw9vP96zfsQy6KZ/jsG3PvOUppMlhw9m7kWPZp+nKCso5UTrYYUxtrpTOnZSGZCKtXm2KmsFqAUQgSjakYZPzrnSroficz/vwDwJG6zlktKwDeD+j0+KM11bsOgnpLnAUOPfF5gZ+xcjg=='
   }
 }.freeze
-# PLAY_APP=true builds Android as the Play app: package and Firebase client below. The dev Play app
-# is io.teak.sdk.unity.dev because io.teak.app.unity.dev is held by a deleted Play account. A license
-# tester can buy in a sideloaded, debug-signed build of it, so it's still a debuggable APK.
-# PLAY_UPLOAD=true implies it and builds a release AAB Google Play accepts: not debuggable,
-# versionCode from PLAY_VERSION_CODE.
+# Google Play Android builds are the Play app: package and Firebase client below. The dev Play app is
+# io.teak.sdk.unity.dev because io.teak.app.unity.dev is held by a deleted Play account. A license
+# tester can buy in a sideloaded, debug-signed build of it. It's also the package Teak SDK - Dev's
+# shortlink domain verifies. iOS and Amazon keep TEAK_CREDENTIALS' package.
+# PLAY_UPLOAD=true builds a release AAB Google Play accepts: not debuggable, versionCode from
+# PLAY_VERSION_CODE.
 PLAY_APP_CREDENTIALS = {
   'dev' => {
     package_name: 'io.teak.sdk.unity.dev',
@@ -105,30 +107,44 @@ PLAY_APP_CREDENTIALS = {
   }
 }.freeze
 
+# signing/debug.keystore's password: from the environment, else 1Password through `op`.
+DEBUG_KEYSTORE_PASSWORD_ENV = 'CLEANROOM_KEYSTORE_PASSWORD'
+DEBUG_KEYSTORE_PASSWORD_REF = 'op://Teakie Claude/Cleanroom Debug Keystore/password'
+
+def debug_keystore_password
+  return ENV[DEBUG_KEYSTORE_PASSWORD_ENV] unless ENV[DEBUG_KEYSTORE_PASSWORD_ENV].to_s.empty?
+
+  password, status = Open3.capture2('op', 'read', DEBUG_KEYSTORE_PASSWORD_REF, err: File::NULL)
+  return password.chomp if status.success? && !password.chomp.empty?
+
+  abort "signing/debug.keystore needs its password: set #{DEBUG_KEYSTORE_PASSWORD_ENV}, or sign in to `op` " \
+        "with access to #{DEBUG_KEYSTORE_PASSWORD_REF}"
+rescue Errno::ENOENT # op isn't installed
+  abort "signing/debug.keystore needs its password: set #{DEBUG_KEYSTORE_PASSWORD_ENV}"
+end
+
 def play_upload?
   ENV.fetch('PLAY_UPLOAD', false).to_s == 'true'
 end
 
-def play_app?
-  play_upload? || ENV.fetch('PLAY_APP', false).to_s == 'true'
-end
-
-# The Play package is Google Play only; config:id would give it to iOS and Amazon too.
-def refuse_play_app(store)
-  abort "PLAY_APP and PLAY_UPLOAD are Google Play only, not #{store}" if play_app?
+def refuse_play_upload(store)
+  abort "PLAY_UPLOAD is Google Play only, not #{store}" if play_upload?
 end
 
 # Checked up front so a bad value fails before Unity runs.
 abort 'PLAY_UPLOAD needs an integer PLAY_VERSION_CODE (above the last Play upload)' if play_upload? && ENV.fetch('PLAY_VERSION_CODE', '') !~ /\A\d+\z/
-abort "PLAY_APP and PLAY_UPLOAD have no Play app for BUILD_TYPE=#{BUILD_TYPE}" if play_app? && !PLAY_APP_CREDENTIALS.key?(BUILD_TYPE)
+abort "PLAY_UPLOAD has no Play app for BUILD_TYPE=#{BUILD_TYPE}" if play_upload? && !PLAY_APP_CREDENTIALS.key?(BUILD_TYPE)
 
 def credentials
-  return TEAK_CREDENTIALS[BUILD_TYPE] unless play_app?
+  TEAK_CREDENTIALS[BUILD_TYPE]
+end
 
-  TEAK_CREDENTIALS[BUILD_TYPE].merge(PLAY_APP_CREDENTIALS.fetch(BUILD_TYPE))
+def android_credentials(amazon: false)
+  amazon ? credentials : credentials.merge(PLAY_APP_CREDENTIALS.fetch(BUILD_TYPE, {}))
 end
 
 PACKAGE_NAME = credentials[:package_name]
+ANDROID_PACKAGE_NAME = android_credentials[:package_name]
 SIGNING_KEY = TEAK_CREDENTIALS[BUILD_TYPE][:signing_key]
 
 def kms_key
@@ -249,11 +265,11 @@ def announce_unity_iap
 end
 
 namespace :iap do
-  task(:v4) { refuse_play_app('WebGL'); $unity_iap_store = :v4; announce_unity_iap }
+  task(:v4) { refuse_play_upload('WebGL'); $unity_iap_store = :v4; announce_unity_iap }
   # iOS builds stay on IAP 4 unless IOS_IAP=5, which reports StoreKit 2 purchases to Teak
   # and needs Teak 4.3.18 or newer.
   task :ios do
-    refuse_play_app('iOS')
+    refuse_play_upload('iOS')
     $unity_iap_store = ENV['IOS_IAP'].to_s == '5' ? :ios_v5 : :v4
     announce_unity_iap
   end
@@ -261,7 +277,7 @@ namespace :iap do
   # invocation picks its own store.
   task :android, [:amazon?] do |t, args|
     amazon = args[:amazon?].to_s == 'true'
-    refuse_play_app('Amazon') if amazon
+    refuse_play_upload('Amazon') if amazon
     $unity_iap_store = if !amazon then :google_play
                        elsif use_appstore_sdk? then :amazon_appstore_sdk
                        else :v4
@@ -271,8 +287,7 @@ namespace :iap do
   end
 end
 
-# A Play app build configures the project itself, so the package can't be half-applied.
-ANDROID_BUILD_PREREQS = [:'iap:android', *(play_app? ? [:'config:all'] : []), :'android:dependencies', :warnings_as_errors].freeze
+ANDROID_BUILD_PREREQS = [:'iap:android', :'android:dependencies', :warnings_as_errors].freeze
 
 # Writes AdditionalDependencies.xml with amazon-appstore-sdk for the duration of the
 # build:amazon invocation, then restores both it and AndroidResolverDependencies.xml in ensure.
@@ -311,8 +326,8 @@ end
 #
 # Template parameters
 #
-def template_parameters
-  credentials.merge(
+def template_parameters(creds = credentials)
+  creds.merge(
     app_name: "#{BUILD_TYPE.capitalize} #{teak_sdk_version}",
     target_api: TARGET_API,
     play_upload: play_upload?
@@ -472,15 +487,23 @@ def play_upload_args(output, amazon: false)
   ['--aab', output, '--version-code', ENV.fetch('PLAY_VERSION_CODE')]
 end
 
-def write_android_build_assets
+def write_teak_settings(params)
+  template = File.read(File.join(PROJECT_PATH, 'Templates', 'TeakSettings.asset.template'))
+  File.write(File.join(PROJECT_PATH, 'Assets', 'Resources', 'TeakSettings.asset'), Mustache.render(template, params))
+end
+
+# The Android package and Firebase client go in at build time, since Amazon and Google Play differ.
+def write_android_build_assets(amazon: false)
   FileUtils.rm_f('teak-unity-cleanroom.apk')
+  params = template_parameters(android_credentials(amazon: amazon))
+  write_teak_settings(params)
 
   template = File.read(File.join(PROJECT_PATH, 'Templates', 'AndroidManifest.xml.template'))
-  File.write(File.join(PROJECT_PATH, 'Assets', 'Plugins', 'Android', 'AndroidManifest.xml'), Mustache.render(template, template_parameters))
+  File.write(File.join(PROJECT_PATH, 'Assets', 'Plugins', 'Android', 'AndroidManifest.xml'), Mustache.render(template, params))
 
   template = File.read(File.join(PROJECT_PATH, 'Templates', 'cleanroom_values.xml.template'))
   FileUtils.mkdir_p(File.join(PROJECT_PATH, 'Assets', 'Plugins', 'Android', 'teak-resources.androidlib', 'res', 'values'))
-  File.write(File.join(PROJECT_PATH, 'Assets', 'Plugins', 'Android', 'teak-resources.androidlib', 'res', 'values', 'cleanroom_values.xml'), Mustache.render(template, template_parameters))
+  File.write(File.join(PROJECT_PATH, 'Assets', 'Plugins', 'Android', 'teak-resources.androidlib', 'res', 'values', 'cleanroom_values.xml'), Mustache.render(template, params))
 
   FileUtils.mkdir_p(File.join(PROJECT_PATH, 'Assets', 'Plugins', 'Android', 'teak-resources.androidlib', 'assets'))
   File.write(File.join(PROJECT_PATH, 'Assets', 'Plugins', 'Android', 'teak-resources.androidlib', 'assets', 'api_key.txt'), TEAK_CREDENTIALS[BUILD_TYPE][:adm_key])
@@ -489,10 +512,9 @@ end
 #
 # Tasks
 #
-# Keeps script/ios-builds' and script/android-builds' output, which outlives the tree's next reset, and
-# the debug keystore, so every local Android build is signed with the same key.
+# Keeps script/ios-builds' and script/android-builds' output, which outlives the tree's next reset.
 task :clean do
-  sh 'git clean -fdx -e /build/ios-builds/ -e /build/android-builds/ -e /debug.keystore', verbose: false unless ci?
+  sh 'git clean -fdx -e /build/ios-builds/ -e /build/android-builds/', verbose: false unless ci?
 end
 
 # Global Xcode state is shared by every worktree and Unity export on this machine.
@@ -675,8 +697,7 @@ namespace :config do
   end
 
   task :settings do
-    template = File.read(File.join(PROJECT_PATH, 'Templates', 'TeakSettings.asset.template'))
-    File.write(File.join(PROJECT_PATH, 'Assets', 'Resources', 'TeakSettings.asset'), Mustache.render(template, template_parameters))
+    write_teak_settings(template_parameters)
 
     # Each Firebase project has its own google-services.json. Prod is on its own project; dev and Play dev share one.
     cp File.join(PROJECT_PATH, 'Templates', "google-services.#{prod? ? 'prod' : 'dev'}.json"), File.join(PROJECT_PATH, 'Assets', 'google-services.json')
@@ -697,10 +718,10 @@ end
 
 namespace :build do
   task :android, [:amazon?] => ANDROID_BUILD_PREREQS do |_, args|
-    write_android_build_assets
-
-    additional_args = []
     build_amazon = args[:amazon?] ? args[:amazon?].to_s == 'true' : false
+    write_android_build_assets(amazon: build_amazon)
+
+    additional_args = ['--android-id', android_credentials(amazon: build_amazon)[:package_name]]
 
     if play_upload?
       additional_args.concat(play_upload_args('teak-unity-cleanroom.aab', amazon: build_amazon))
@@ -717,7 +738,7 @@ namespace :build do
     additional_args.concat(['--define', 'UNITY_FACEBOOK']) if use_facebook?
     additional_args.concat(['--il2cpp']) if android_il2cpp?
 
-    print_build_msg 'Android', Store: build_amazon ? 'Amazon' : 'Google Play', AppstoreSDK: (build_amazon && use_appstore_sdk? ? AMAZON_APPSTORE_SDK_VERSION : 'off'), Args: additional_args
+    print_build_msg 'Android', Package: android_credentials(amazon: build_amazon)[:package_name], Store: build_amazon ? 'Amazon' : 'Google Play', AppstoreSDK: (build_amazon && use_appstore_sdk? ? AMAZON_APPSTORE_SDK_VERSION : 'off'), Args: additional_args
 
     # This appeared when using Facebook SDK 7.17.2
     # When the file is deleted, it appears again during the build process
@@ -739,25 +760,28 @@ namespace :build do
     task local: ANDROID_BUILD_PREREQS do
       write_android_build_assets
 
-      debug_keystore = File.join(PROJECT_PATH, 'debug.keystore')
-      unless File.exist?(debug_keystore)
-        sh "keytool -genkey -v -keystore #{debug_keystore} -alias alias_name -keyalg RSA -keysize 2048 -validity 10000 -storepass pointless -keypass pointless -dname 'CN=Android Debug,O=Android,C=US'", verbose: false
-      end
+      # Shared by every checkout, and listed in Teak SDK - Dev's Android fingerprints, so a local build
+      # verifies for the dev shortlink domain.
+      debug_keystore = File.join(PROJECT_PATH, 'signing', 'debug.keystore')
+      # Unity gets it in its environment: its log records the command line.
+      ENV[DEBUG_KEYSTORE_PASSWORD_ENV] = debug_keystore_password
 
       # A debug-signed upload bundle is only good as a compile check: the first Play upload's key
       # becomes the app's upload key, so the file name says what signed it.
       additional_args = if play_upload? then play_upload_args('teak-unity-cleanroom.debug-signed.aab')
                         else android_minify? ? [] : ['--debug']
                         end
+      additional_args.concat(['--android-id', ANDROID_PACKAGE_NAME])
       additional_args.concat(['--minify']) if android_minify?
       additional_args.concat(stripping_args)
       additional_args.concat(['--define', 'USE_UNITY_IAP']) if use_unity_iap?
       additional_args.concat(['--define', 'UNITY_FACEBOOK']) if use_facebook?
       additional_args.concat(['--il2cpp']) if android_il2cpp?
 
-      print_build_msg 'Android (local/debug-signed)', Args: additional_args
+      print_build_msg 'Android (local/debug-signed)', Package: ANDROID_PACKAGE_NAME, Args: additional_args
 
-      unity '-buildTarget', 'Android', '-executeMethod', 'BuildPlayer.Android', '--api', TARGET_API, '--keystore', debug_keystore, *additional_args
+      unity '-buildTarget', 'Android', '-executeMethod', 'BuildPlayer.Android', '--api', TARGET_API, '--keystore', debug_keystore,
+            '--keystore-pass-env', DEBUG_KEYSTORE_PASSWORD_ENV, *additional_args
     end
   end
 
@@ -932,6 +956,7 @@ namespace :install do
   task :android, [:store, :debug] do |_, args|
     apk_path = 'teak-unity-cleanroom.apk'
     installer_package = args[:store] || 'com.android.vending'
+    android_package = android_credentials(amazon: installer_package == 'com.amazon.venezia')[:package_name]
     android_destination = '/data/local/tmp/teak-unity-cleanroom.apk'
 
     devicelist = `AndroidResources/devicelist`.split(',').collect(&:chomp)
@@ -939,7 +964,7 @@ namespace :install do
       adb = ->(*lambda_args) { sh "adb -s #{device} #{lambda_args.join(' ')}" }
 
       begin
-        adb.call "uninstall #{PACKAGE_NAME}"
+        adb.call "uninstall #{android_package}"
       rescue StandardError
         nil
       end
@@ -947,7 +972,7 @@ namespace :install do
       adb.call "shell pm install -i #{installer_package} -r #{android_destination}"
       sleep 1
       adb.call "shell rm #{android_destination}"
-      adb.call "shell am start -n #{PACKAGE_NAME}/com.unity3d.player.UnityPlayerActivity#{" -d teak#{TEAK_CREDENTIALS[BUILD_TYPE][:teak_app_id]}:///?teak_debug=true" if args[:debug]}"
+      adb.call "shell am start -n #{android_package}/com.unity3d.player.UnityPlayerActivity#{" -d teak#{TEAK_CREDENTIALS[BUILD_TYPE][:teak_app_id]}:///?teak_debug=true" if args[:debug]}"
     end
   end
 
@@ -984,7 +1009,7 @@ namespace :test do
     serial = ENV['ANDROID_SERIAL'] ? ['--serial', ENV['ANDROID_SERIAL']] : []
     upgrade = ENV['UPGRADE_FROM'] ? ['--upgrade-from', ENV['UPGRADE_FROM']] : []
     sh File.join(PROJECT_PATH, 'script', 'android-suite'), '--apk', File.join(PROJECT_PATH, 'teak-unity-cleanroom.apk'),
-       '--package', PACKAGE_NAME, *serial, *upgrade, verbose: false
+       '--package', ANDROID_PACKAGE_NAME, *serial, *upgrade, verbose: false
   end
 
   task :webgl do

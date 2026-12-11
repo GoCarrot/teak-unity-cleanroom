@@ -4,7 +4,7 @@
 
 `rake package:copy package:import config:all build:android:local install:android`
 
-Generates `debug.keystore` on first run — no KMS or aws-vault needed. Swap `package:copy` for `package:download` to pull from CDN instead of `../teak-unity`.
+Signs with `signing/debug.keystore`, committed and shared by every checkout — no KMS or aws-vault needed. Its password comes from `CLEANROOM_KEYSTORE_PASSWORD`, else `op read 'op://Teakie Claude/Cleanroom Debug Keystore/password'`. For the `op` path, export `OP_SERVICE_ACCOUNT_TOKEN` in the same command as the rake run. Swap `package:copy` for `package:download` to pull from CDN instead of `../teak-unity`.
 
 ## Google Play upload build
 
@@ -14,7 +14,7 @@ Generates `debug.keystore` on first run — no KMS or aws-vault needed. Swap `pa
 
 The "Test Purchase" button lives in Unity's `SurfaceView`, so `uiautomator` can't see it. The `/purchase/:sku` route starts the same purchase (Unity IAP 4 and 5). If the product hasn't been fetched yet, the purchase starts as soon as it is.
 
-Play only sells to the Play app, so build with `PLAY_APP=true` (package `io.teak.sdk.unity.dev`). The device's Google account must be a license tester: the Pixel's teak.devices@gmail.com is one. The list is in Play Console › Settings › License testing.
+Every dev Google Play build is `io.teak.sdk.unity.dev`, the Play app, which is the only package Play sells to. If `io.teak.app.unity.dev` (an older dev build) is still on the device, uninstall it first. The device's Google account must be a license tester: the Pixel's teak.devices@gmail.com is one. The list is in Play Console › Settings › License testing.
 
 `adb shell am start -a android.intent.action.VIEW -d 'teak<appId>:///purchase/io.teak.app.sku.dollar' io.teak.sdk.unity.dev`
 
