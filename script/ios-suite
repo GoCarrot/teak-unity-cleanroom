@@ -179,13 +179,17 @@ class DeviceDestination < Destination
   end
 
   # SIGKILL, as a force quit would: the app gets no chance to save or send anything. True once a fresh
-  # process list shows the app gone, within KILL_SECONDS. It never kills from the last list it got: that
-  # can be an earlier launch's pid, and terminating that fails quietly with the app still up.
+  # process list shows the app gone, within KILL_SECONDS, or :gone when the first list already does. It
+  # never kills from the last list it got: that can be an earlier launch's pid, and terminating that
+  # fails quietly with the app still up.
   def kill_app(_bundle_id, executable, scratch)
     give_up = Time.now + KILL_SECONDS
+    first = true
     loop do
       live = list_pids(executable, scratch)
-      return true if live&.empty?
+      return first ? :gone : true if live&.empty?
+
+      first = false if live
       return false if Time.now >= give_up
 
       live&.each do |pid|
@@ -302,13 +306,16 @@ class SimulatorDestination < Destination
     path && File.exist?(path) ? File.binread(path) : nil
   end
 
-  # Simulator apps are processes on this Mac, so SIGKILL goes straight to the pid launchd lists.
+  # Simulator apps are processes on this Mac, so SIGKILL goes straight to the pid launchd lists. :gone
+  # when the app wasn't running.
   def kill_app(bundle_id, _executable, _scratch)
     app_pid = pid(bundle_id)
-    Process.kill('KILL', app_pid) if app_pid.positive?
+    return :gone unless app_pid.positive?
+
+    Process.kill('KILL', app_pid)
     true
   rescue Errno::ESRCH
-    true
+    :gone
   end
 
   # 0 when it isn't running.
@@ -774,7 +781,7 @@ app_alive = lambda do
   running
 end
 
-# True when the app is gone.
+# True when the app is gone, :gone when it already was.
 kill_app = lambda do
   killed = destination.kill_app(bundle_id, executable, run_log_copy)
   # A kill that didn't land leaves the test checking an app that was never killed.
@@ -823,7 +830,17 @@ handle_runner = lambda do |action, args, requested_at|
       say "killing the app#{delay.positive? ? " in #{delay}s" : ''} and launching it again"
       sleep wait
     end
-    kill_app.call
+    # The app can die by itself during the delay. Relaunching it would hide that, so leave it down and let
+    # the loop report it. An ended console says so; otherwise the kill's first process list does. The exit
+    # is the app's, so its console and pid stay for the report.
+    exit_log, exit_pid = app_log, app_pid
+    gone = (app_wait && !app_wait.alive?) || kill_app.call == :gone
+    if gone
+      app_log, app_pid = exit_log, exit_pid
+      running_checked_at = Time.at(0)
+      say 'the app was gone before the kill'
+      next
+    end
     app_wait, app_reader = launch_app.call
   when 'kill'
     # Something the driver does next launches it: it taps a notification the test scheduled.

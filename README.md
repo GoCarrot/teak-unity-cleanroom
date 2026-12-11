@@ -195,7 +195,7 @@ The runner reads the suite's results from `Documents/test-driver.log` in the app
 
 A test that needs the runner to do something logs `[Test Driver] runner <action>` after saving its place, with the app's time on the line.
 
-* `kill-relaunch`: the runner kills the app (SIGKILL) and launches it again; the app logs `[Test Driver] resumed <test>` and carries on in that test, without running the ones before it again. A delay after the action (`kill-relaunch 4`) counts from the app's time on the line, not from when the runner reads it; a kill that can't land within a second of it fails the test.
+* `kill-relaunch`: the runner kills the app (SIGKILL) and launches it again; the app logs `[Test Driver] resumed <test>` and carries on in that test, without running the ones before it again. A delay after the action (`kill-relaunch 4`) counts from the app's time on the line, not from when the runner reads it; a kill that can't land within a second of it fails the test. An app that dies by itself before the kill isn't relaunched: the run stops there, as when the app dies at any other point.
 * `kill`: the runner only kills the app, and the driver's tap on a notification the test scheduled launches it. If nothing has launched it within 120s, the runner launches it.
 
 If the relaunched app can't resume (it logs `can't resume`) or starts the suite over with a new test list, the run stops and the test it was in is marked Failed, so the results from before the kill aren't lost.
@@ -210,7 +210,7 @@ Upgrade mode starts the run on an older build and installs the new one over it, 
 
 Each run is a new player: the runner passes a run id (`TEAK_CLEANROOM_RUN_ID`), and the app adds it to its player id, so every reward in the run can be claimed.
 
-If the app dies before the suite finishes, the run stops, the test it died in is marked Crashed, and the crash report path and faulting frames are printed. The rest are marked Not run. If no report can be found, it prints the signal the app died from instead (from the device console, or the simulator's log). `CRASH_AT="<test name>"` makes a debug build crash just before that test, to check this works.
+If the app dies before the suite finishes, the run stops, the test it died in is marked Crashed, and the crash report path and faulting frames are printed. The rest are marked Not run. If no report can be found, it prints the signal the app died from instead (from the device console, or the simulator's log). With neither, the test is marked App exited. `CRASH_AT="<test name>"` makes a debug build crash just before that test, to check this works.
 
 On a device, the runner only sees what the app asks for by copying its run log. Copies fail until the app has written the log, so the count starts at the first copy that works, and starts over when an upgrade installs the new build. After that, 5 failed copies in a row stop the run (`outcome` `device_unresponsive`) with a message that the device file service isn't answering. The test it was in is marked No device, the rest are marked Not run, and the run fails. Every copy that fails or takes over 5s is logged with how long it took.
 
