@@ -1,13 +1,19 @@
 using System;
 using System.Collections.Generic;
 
-#if UNITY_IOS && !TEAK_NOT_AVAILABLE
+#if (UNITY_IOS || UNITY_ANDROID) && !TEAK_NOT_AVAILABLE
 // A rewarded notification, opened from its banner with the app in the background (warm) and with it
-// killed (cold), so the tap launches it. The driver taps the banner either way. Each checks the claim
-// reply and the launch's attribution, and that both name the same reward.
+// killed (cold), so the tap launches it. The runner taps it either way: the XCUITest driver on iOS,
+// android-suite on Android. Each checks the claim reply and the launch's attribution, and that both
+// name the same reward.
 public partial class TestDriver {
     // On Teak SDK - Dev: carries a reward and a deep link ending in its templatedString.
     const string RewardedNotificationCreative = "test_incentivized_templated";
+#if UNITY_IOS
+    const string PushChannelName = "ios_push";
+#else
+    const string PushChannelName = "android_push";
+#endif
 
     IEnumerable<Test> NotificationRewardTests() {
         yield return this.NotificationRewardTest("Notification Reward (warm)", false);
@@ -47,7 +53,7 @@ public partial class TestDriver {
                 UnityEngine.Debug.Log("[Test Driver] notification summary " + summary);
                 this.testContext["summaryRewardId"] = summary.RewardId;
                 string templated = this.testContext.GetValueOrDefault("templatedString") as string;
-                state("ios_push".Equals(summary.ChannelName) && RewardedNotificationCreative.Equals(summary.CreativeName) &&
+                state(PushChannelName.Equals(summary.ChannelName) && RewardedNotificationCreative.Equals(summary.CreativeName) &&
                       !string.IsNullOrEmpty(summary.ScheduleId) && templated != null &&
                       summary.DeepLink != null && summary.DeepLink.EndsWith(templated) ?
                       Test.TestState.Passed : Test.TestState.Failed);

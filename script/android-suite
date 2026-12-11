@@ -7,9 +7,11 @@
 # what the suite can't do itself: the notification permission prompt, tapping each notification
 # Teak displays, and coming back from Settings. A test that logs "[Test Driver] runner kill" or
 # "runner kill-relaunch [delay]" gets the app killed (and, for kill-relaunch, launched again), and the
-# suite carries on in the new process. "runner purchase-sheet" gets Google Play's purchase sheet
-# confirmed, on a license tester's test card only (lib/play_sheet.rb). If the app's process ends any
-# other way before the suite completes, the running test is marked Crashed or App exited.
+# suite carries on in the new process. "runner offline <seconds>" turns Wi-Fi and mobile data off until
+# the app logs "runner online", or for those seconds at most. "runner purchase-sheet" gets Google
+# Play's purchase sheet confirmed, on a license tester's test card only (lib/play_sheet.rb). If the
+# app's process ends any other way before the suite completes, the running test is marked Crashed or
+# App exited.
 #
 # With --upgrade-from, the run starts on that older APK, and "runner upgrade" gets --apk installed over
 # it, keeping the app's data, before the app is launched again.
@@ -45,9 +47,8 @@ REDISPLAY_TIMEOUT = 60
 REDISPLAY_OPEN_WAIT = 10
 SYSTEMUI = 'com.android.systemui/.SystemUIService'
 ACTIVITY = 'com.unity3d.player.UnityPlayerActivity'
-# What this runner can do when a test asks with "[Test Driver] runner <action>". Each of these kills
-# the app; its next process carries on the suite. The app gets the run's list, plus "purchase-sheet",
-# and the run's id, as intent extras on every launch the runner makes (RunnerConfig.cs).
+# The runner actions that kill the app; its next process carries on the suite. Any other leaves it
+# running, so its exit is still the app's own.
 KILLING_ACTIONS = %w[kill-relaunch kill upgrade].freeze
 # How long Play's purchase sheet has to show up and the purchase to go through.
 PURCHASE_SHEET_SECONDS = 90
@@ -84,8 +85,10 @@ usage_error "--upgrade-from isn't a file: #{options[:upgrade_from]}" if options[
 ADB = ['adb', *(options[:serial] ? ['-s', options[:serial]] : [])].freeze
 PACKAGE = options[:package]
 INSTALLER = options[:installer]
+# What this runner does when a test asks with "[Test Driver] runner <action>". The app gets the run's
+# list, and the run's id, as intent extras on every launch the runner makes (RunnerConfig.cs).
 RUNNER_ACTIONS = ((options[:upgrade_from] ? KILLING_ACTIONS : KILLING_ACTIONS - ['upgrade']) +
-                  ['purchase-sheet']).freeze
+                  %w[purchase-sheet offline]).freeze
 
 ADB_TIMEOUT = 120
 
@@ -192,6 +195,14 @@ def tap_newest_notification(animating_id = nil)
     adb('shell', 'cmd', 'statusbar', 'collapse')
     false
   end
+end
+
+# Platform ids of the app's notifications in the shade, from the system's own list. Unlike logcat's
+# notification.display, it sees a notification Teak posts from a process a push woke after a kill:
+# Teak holds its log lines until an Activity has configured it, so they only reach logcat once the app
+# launches.
+def posted_notification_ids
+  adb('shell', 'dumpsys', 'notification').scan(/NotificationRecord\(\S+ pkg=#{Regexp.escape(PACKAGE)} \S+ id=(-?\d+) /).flatten.uniq
 end
 
 def wake
@@ -310,6 +321,24 @@ def alive?(pid)
   adb('shell', 'pidof', PACKAGE).split.include?(pid)
 end
 
+# Which of Wi-Fi and mobile data are on, for radios_off and radios_on.
+def radios_up
+  { 'wifi' => 'wifi_on', 'data' => 'mobile_data' }.select do |_, setting|
+    adb('shell', 'settings', 'get', 'global', setting).strip != '0'
+  end.keys
+end
+
+# adb is over USB, so it keeps working.
+def radios_off(radios)
+  radios.each { |radio| adb('shell', 'svc', radio, 'disable') }
+  say "#{radios.join(' and ')} off"
+end
+
+def radios_on(radios)
+  radios.each { |radio| adb('shell', 'svc', radio, 'enable') }
+  say "#{radios.join(' and ')} back on"
+end
+
 started_at = Time.now
 out_dir = options[:out] || File.join(ROOT, 'build', 'android-suite', started_at.strftime('%Y%m%d-%H%M%S'))
 FileUtils.mkdir_p(out_dir)
@@ -390,16 +419,12 @@ class AndroidDevice
 
   # Restores whichever radios were on, as soon as the block is done.
   def offline(_seconds)
-    on = { 'wifi' => 'wifi_on', 'data' => 'mobile_data' }.select do |_, setting|
-      adb('shell', 'settings', 'get', 'global', setting).strip != '0'
-    end.keys
+    on = radios_up
     begin
-      on.each { |radio| adb('shell', 'svc', radio, 'disable') }
-      say "#{on.join(' and ')} off"
+      radios_off(on)
       yield
     ensure
-      on.each { |radio| adb('shell', 'svc', radio, 'enable') }
-      say "#{on.join(' and ')} back on"
+      radios_on(on)
     end
   end
 
@@ -437,22 +462,51 @@ suite = SuiteLog.new
 # back, which would start the suite over, unless the runner killed it for a test.
 pids = SuitePid.new
 # While a kill the runner made is open: when to launch the app if nothing else has (a bare kill), and
-# when to give up on it coming back.
-Handoff = Struct.new(:launch_at, :give_up_at)
+# when to give up on it coming back. For a bare kill, the app's notifications already in the shade, so
+# the one the test scheduled is the one that's new.
+Handoff = Struct.new(:launch_at, :give_up_at, :posted)
 handoff = nil
 # Off once the run has an outcome, so a late "runner" line can't relaunch the app.
 acting = true
+# While the suite's offline test has the network off: the radios to turn back on, and when to do it if
+# the app never asks.
+Offline = Struct.new(:radios, :until)
+offline = nil
+offline_lock = Mutex.new
+restore_network = lambda do
+  radios = offline_lock.synchronize { offline&.radios.tap { offline = nil } }
+  radios_on(radios) if radios
+end
+# When the runner exits, the device isn't left offline. A runner that's killed can't do this.
+at_exit do
+  restore_network.call
+rescue AdbHung => e
+  say "couldn't turn the network back on: #{e.message}"
+end
 
 # Does what a test asked for. Runs on the host thread, so it never holds up reading the log.
 handle_runner = lambda do |action, args, requested_at, pid|
-  if action == 'purchase-sheet'
+  case action
+  when 'purchase-sheet'
     # The app's test passes on Teak's report of the purchase; this only fails it early.
     reason = confirm_play_purchase(out_dir)
     say(reason ? "didn't buy: #{reason}" : 'bought on the Play test card')
     suite.fail_current(reason) if reason
     return
+  when 'offline'
+    # Off until the app asks for it back (`runner online`), once Teak has done what the test watches for.
+    # If that ask never comes, it's back after the seconds given, and the test fails on its own.
+    seconds = args.to_i
+    radios = radios_up
+    # Recorded before the cut, so an exit during it still turns them back on.
+    offline_lock.synchronize { offline = Offline.new(radios, Time.now + seconds) }
+    radios_off(radios)
+    say "offline until the app asks for the network back, or #{seconds}s"
+    return
+  when 'online'
+    restore_network.call
+    return
   end
-
   unless KILLING_ACTIONS.include?(action)
     say "no runner action \"#{action}\", the test will time out"
     return
@@ -485,6 +539,8 @@ handle_runner = lambda do |action, args, requested_at, pid|
     return
   end
 
+  # Taken before the kill, so a push that posts right after it still counts as new.
+  posted = action == 'kill' ? posted_notification_ids : nil
   unless kill_app(pid)
     # A kill that didn't land leaves the test checking an app that was never killed.
     say 'the app is still running after the kill'
@@ -504,7 +560,7 @@ handle_runner = lambda do |action, args, requested_at, pid|
     # From here, so a slow install doesn't use up the wait for the app.
     handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
   else
-    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil)
+    handoff = Handoff.new(Time.now + RELAUNCH_BY, nil, posted)
   end
 end
 
@@ -513,12 +569,17 @@ host_events = Queue.new
 # Platform ids of notifications whose layouts Android removed as too large. Such a notification
 # doesn't animate, and SystemUI still lists its row.
 stripped = []
+# Platform ids tapped from the shade after a bare kill. Their notification.display lines reach logcat
+# once the app is up, and aren't tapped again.
+tapped_from_shade = []
 host = Thread.new do
   away_since = nil
   loop do
     event = host_events.pop(timeout: 2)
     case event
-    in [:display, id]
+    in [:display, _, platform_id] if tapped_from_shade.include?(platform_id)
+      nil
+    in [:display, id, _]
       say(tap_newest_notification ? "tapped notification #{id}" : "notification #{id} displayed, none to tap")
     in [:redisplay, id, platform_id, test]
       # SLEEP and WAKEUP are one-way; POWER toggles, and the screen may already be off.
@@ -561,6 +622,17 @@ host = Thread.new do
     in [:runner, action, args, requested_at, pid]
       handle_runner.call(action, args, requested_at, pid)
     in nil
+      # After a bare kill, the notification that's to launch the app is tapped once it's in the shade.
+      open_kill = pids.handoff? && handoff&.launch_at ? handoff : nil
+      new_ids = open_kill ? posted_notification_ids - open_kill.posted : []
+      # A tap that misses (no row drawn yet) is tried again on the next pass.
+      if !new_ids.empty? && tap_newest_notification
+        open_kill.posted |= new_ids
+        tapped_from_shade.concat(new_ids)
+        say "tapped notification #{new_ids.join(', ')} from the shade"
+      elsif !new_ids.empty?
+        say "notification #{new_ids.join(', ')} posted, no row to tap yet"
+      end
       window = focused_window
       if window.include?('GrantPermissionsActivity')
         say 'answered the permission prompt' if answer_permission_prompt
@@ -605,7 +677,8 @@ reader = Thread.new do
       if line.include?('"event_type":"notification.display"')
         id = line[/"teakNotifId":"?(\d+)/, 1]
         test = suite.current
-        host_events << (REDISPLAY_TESTS.include?(test&.name) ? [:redisplay, id, line[/"platformId":(-?\d+)/, 1], test] : [:display, id])
+        platform_id = line[/"platformId":(-?\d+)/, 1]
+        host_events << (REDISPLAY_TESTS.include?(test&.name) ? [:redisplay, id, platform_id, test] : [:display, id, platform_id])
       elsif line.include?('"event_type":"notification.animation.redisplay"')
         host_events << [:redisplayed, line[/"teakNotifId":"?(\d+)/, 1], line[/"platformId":(-?\d+)/, 1]]
       elsif line.include?('Removed too large RemoteViews') && line.include?("pkg: #{PACKAGE} ")
@@ -632,9 +705,15 @@ hung_message = nil
 until outcome
   sleep 2
   begin
+    if offline_lock.synchronize { offline && Time.now >= offline.until }
+      say 'the app never asked for the network back, restoring it'
+      restore_network.call
+    end
     open_handoff = pids.handoff? ? handoff : nil
     if open_handoff&.launch_at && Time.now >= open_handoff.launch_at
       say 'nothing launched the app after the kill, launching it'
+      # The test then can't show what launched the app, so it can't pass on what happens after.
+      suite.fail_current("nothing launched the app in #{RELAUNCH_BY}s after the kill, so the runner did")
       launch_app(run_id)
       handoff = Handoff.new(nil, Time.now + LAUNCH_TIMEOUT)
     end
