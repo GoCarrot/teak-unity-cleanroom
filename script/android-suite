@@ -68,6 +68,8 @@ TAP_OPEN_WAIT = 30
 # Older dev builds, and Amazon dev builds, are this package. It's the same Teak app, with the same
 # teak<app id> scheme, so with both installed a custom-scheme link asks which to open.
 OLD_DEV_PACKAGE = 'io.teak.app.unity.dev'
+# How long to wait for Android to verify the app's link domains after installing it.
+LINK_VERIFY_WAIT = 15
 
 options = { timeout: 2400, installer: 'com.android.vending', trials: 5, port: 8406 }
 OptionParser.new do |o|
@@ -337,14 +339,28 @@ def kills?(action, args)
   KILLING_ACTIONS.include?(action) || (action == 'tap-link' && args.to_s.start_with?('cold '))
 end
 
+# Each link domain's verification state for the app, from pm get-app-links.
+def link_domain_states
+  adb('shell', 'pm', 'get-app-links', PACKAGE)
+    .lines.drop_while { |l| !l.include?('Domain verification state:') }.drop(1)
+    .map { |l| l.match(/\A\s+(\S+): (\S+)\s*\z/) }.take_while(&:itself).to_h(&:captures)
+end
+
 # Chrome opens a link in the app only once Android has verified the app for its domain. Logs each
 # domain's verification state, so a run shows why the shortlink tests failed when one isn't verified.
+# Android verifies after the install returns, so it waits up to LINK_VERIFY_WAIT for a state.
 def log_link_domains
-  states = adb('shell', 'pm', 'get-app-links', PACKAGE)
-           .lines.drop_while { |l| !l.include?('Domain verification state:') }.drop(1)
-           .map { |l| l.match(/\A\s+(\S+): (\S+)\s*\z/) }.take_while(&:itself).to_h(&:captures)
+  states = link_domain_states
+  LINK_VERIFY_WAIT.times do
+    break unless states.value?('none')
+
+    sleep 1
+    states = link_domain_states
+  end
   say 'no link domains read from pm get-app-links' if states.empty?
-  states.each { |domain, state| say "link domain #{domain}: #{state}" }
+  states.each do |domain, state|
+    say "link domain #{domain}: #{state}#{" (still pending after #{LINK_VERIFY_WAIT}s)" if state == 'none'}"
+  end
 end
 
 # Serves the link page on this Mac, bound to localhost, and maps the device's port to it, so Chrome
