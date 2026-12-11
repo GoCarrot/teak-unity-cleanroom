@@ -100,10 +100,9 @@ For Android the following environment variables are available:
 
 * `USE_IL2CPP_ON_ANDROID` with 'true' or 'false' defaults to 'true' (IL2CPP + arm64-v8a; set 'false' for a Mono/armeabi-v7a build)
 * `TARGET_API` to set the targetSdkLevel for Android, defaults to 36
-* A dev Google Play build is `io.teak.sdk.unity.dev`, the dev app on Google Play, so test purchases work. iOS and Amazon builds stay `io.teak.app.unity.dev`
 * `ANDROID_MINIFY=true` builds a release APK minified by R8. It stays debuggable, so the runners can read Teak's log
 
-Play finds in-app products by the app's package, so only the Google Play build can buy, and only on a device signed in to a license tester account. It's still a debuggable, debug-signed APK: Play lets a license tester buy in a sideloaded build.
+A dev Google Play build is `io.teak.sdk.unity.dev`, the dev app on Google Play; iOS and Amazon builds stay `io.teak.app.unity.dev`. Play finds in-app products by the app's package, so only the dev Google Play build can buy, and only on a device signed in to a license tester account. It's still a debuggable, debug-signed APK: Play lets a license tester buy in a sideloaded build.
 
 `MANAGED_STRIPPING=high` (or `low`, `medium`) overrides the managed code stripping level for one Android or iOS build.
 
@@ -254,7 +253,7 @@ To add a link, add an `<a>` with unique text to `safari-links/index.html`. Add `
   * "Property Set Before Backgrounding" (row 1) and "Property Set On Pause" (row 3) work as on iOS: the runner kills the app 4s after the request, relaunches it, and the test reads the profile.
   * "Offline Retry Ladder" (row 5) works as on iOS: the runner cuts the network, and the app asks for it back with `runner online` when Teak schedules the third retry, so the last try lands.
   * "Offline Opt-Out Retry" (row 6) opts out of push with the network cut, waits for Teak's one retry and `request.retry.exhausted`, then asks for the network back and opts push back in.
-* "Play Purchase Reported" buys `io.teak.app.sku.dollar` through Google Play, so the device needs a license tester account (see [A Play test purchase](#a-play-test-purchase)). An Amazon build doesn't list it.
+* "Play Purchase Reported" buys `io.teak.app.sku.dollar` through Google Play, so the device needs a license tester account (see [A Play test purchase](#a-play-test-purchase)). Only a dev Google Play build lists it.
 * If Play Protect asks "Send app for a security check?" during the install, the runner is written to tap Don't send, but that's untested: it hasn't happened in a run. If the prompt stays up, the stuck install stops the run after 120s with "didn't finish in 120s", and `results.json`'s `outcome` is `adb_hung`.
 
 ### How an Android run works ###
