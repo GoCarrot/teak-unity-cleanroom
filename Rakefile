@@ -487,13 +487,16 @@ def play_upload_args(output, amazon: false)
   ['--aab', output, '--version-code', ENV.fetch('PLAY_VERSION_CODE')]
 end
 
+def write_teak_settings(params)
+  template = File.read(File.join(PROJECT_PATH, 'Templates', 'TeakSettings.asset.template'))
+  File.write(File.join(PROJECT_PATH, 'Assets', 'Resources', 'TeakSettings.asset'), Mustache.render(template, params))
+end
+
 # The Android package and Firebase client go in at build time, since Amazon and Google Play differ.
 def write_android_build_assets(amazon: false)
   FileUtils.rm_f('teak-unity-cleanroom.apk')
   params = template_parameters(android_credentials(amazon: amazon))
-
-  template = File.read(File.join(PROJECT_PATH, 'Templates', 'TeakSettings.asset.template'))
-  File.write(File.join(PROJECT_PATH, 'Assets', 'Resources', 'TeakSettings.asset'), Mustache.render(template, params))
+  write_teak_settings(params)
 
   template = File.read(File.join(PROJECT_PATH, 'Templates', 'AndroidManifest.xml.template'))
   File.write(File.join(PROJECT_PATH, 'Assets', 'Plugins', 'Android', 'AndroidManifest.xml'), Mustache.render(template, params))
@@ -694,8 +697,7 @@ namespace :config do
   end
 
   task :settings do
-    template = File.read(File.join(PROJECT_PATH, 'Templates', 'TeakSettings.asset.template'))
-    File.write(File.join(PROJECT_PATH, 'Assets', 'Resources', 'TeakSettings.asset'), Mustache.render(template, template_parameters))
+    write_teak_settings(template_parameters)
 
     # Each Firebase project has its own google-services.json. Prod is on its own project; dev and Play dev share one.
     cp File.join(PROJECT_PATH, 'Templates', "google-services.#{prod? ? 'prod' : 'dev'}.json"), File.join(PROJECT_PATH, 'Assets', 'google-services.json')
