@@ -78,7 +78,7 @@ public partial class TestDriver {
     // /me/purchase with no call from the game. carrot tracks it only when the send has all of
     // CarrotPurchaseKeys, and replies 200 either way, so the test checks the keys as well.
     //
-    // Only in the Play app (PLAY_APP=true): Play sells only to that package.
+    // Only in the Play app, which every dev Google Play build is: Play sells only to that package.
     const string PlayAppId = "io.teak.sdk.unity.dev";
     static readonly string[] CarrotPurchaseKeys = { "purchase_token", "product_id", "price_amount_micros", "price_currency_code" };
 
