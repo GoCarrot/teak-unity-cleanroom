@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 
@@ -89,17 +88,11 @@ public partial class TestDriver {
         }
     }
 
-    // The JSON reader may hand the id back as a number, so compare it as text.
-    static string TransactionId(Dictionary<string, object> payload) {
-        object id = payload.GetValueOrDefault("transaction_identifier");
-        return id == null ? null : Convert.ToString(id, CultureInfo.InvariantCulture);
-    }
-
     bool IsSK1Send(Dictionary<string, object> payload) {
         if (!this.IsAppleSend(payload, false)) {
             return false;
         }
-        string transaction = TransactionId(payload);
+        string transaction = payload.GetValueOrDefault("transaction_identifier") as string;
         if (transaction != null) {
             this.ReportedAppleTransactions.Add(transaction);
         }
@@ -111,7 +104,7 @@ public partial class TestDriver {
         if (!this.IsAppleSend(payload, true)) {
             return false;
         }
-        string transaction = TransactionId(payload);
+        string transaction = payload.GetValueOrDefault("transaction_identifier") as string;
         if (transaction != null && this.ReportedAppleTransactions.Contains(transaction)) {
             UnityEngine.Debug.Log("[Test Driver] SK2 report of " + transaction + " is an earlier test's transaction, not this test's");
             return false;
