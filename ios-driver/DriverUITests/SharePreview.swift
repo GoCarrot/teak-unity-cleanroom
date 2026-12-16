@@ -211,7 +211,11 @@ final class SharePreview: XCTestCase {
     }
 
     private func clear(_ field: XCUIElement, in app: XCUIApplication) throws {
-        func text() -> String { field.value as? String ?? "" }
+        // Facebook's empty text view gives its placeholder, which is also its label, as its value.
+        func text() -> String {
+            let value = field.value as? String ?? ""
+            return value == field.label ? "" : value
+        }
         guard !text().isEmpty else { return }
         field.press(forDuration: 1.2)
         try tap(app.menuItems["Select All"], "Select All")
