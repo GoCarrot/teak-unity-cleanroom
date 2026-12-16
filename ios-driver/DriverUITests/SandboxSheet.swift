@@ -157,13 +157,6 @@ final class SandboxSheet: XCTestCase {
         attachScreenshot("dismiss-after")
     }
 
-    private func attachScreenshot(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
     /// Taps Purchase on a sheet that shows the "Sandbox" title and the
     /// no-charge text, once, then only watches for an authentication prompt (never answers one).
     func testConfirmSandboxSheet() throws {

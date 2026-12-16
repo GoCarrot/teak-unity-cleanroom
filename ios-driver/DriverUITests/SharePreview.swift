@@ -38,7 +38,7 @@ final class SharePreview: XCTestCase {
     override func tearDownWithError() throws {
         // Not hasSucceeded, which is false until the run stops.
         if (testRun?.totalFailureCount ?? 0) > 0, let current {
-            screenshot("\(current.name)-failed")
+            attachScreenshot("\(current.name)-failed")
             log("\(current.name) failed on this screen:\n\(current.app.debugDescription)")
         }
         try cleanUp?()
@@ -205,7 +205,7 @@ final class SharePreview: XCTestCase {
     private func capture(_ name: String, card: Bool) {
         log("\(name): link card \(card ? "shown" : "not shown")")
         Thread.sleep(forTimeInterval: settle)
-        screenshot(name)
+        attachScreenshot(name)
     }
 
     private func wait(_ element: XCUIElement, _ what: String) throws {
@@ -228,16 +228,5 @@ final class SharePreview: XCTestCase {
             Thread.sleep(forTimeInterval: 0.5)
         } while Date() < end
         return false
-    }
-
-    private func screenshot(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
-    private func log(_ message: String) {
-        print("[driver] \(message)")
     }
 }

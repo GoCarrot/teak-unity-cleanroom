@@ -510,8 +510,4 @@ final class Driver: XCTestCase {
             return false
         }
     }
-
-    private func log(_ message: String) {
-        print("[driver] \(message)")
-    }
 }
