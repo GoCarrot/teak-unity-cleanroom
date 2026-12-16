@@ -1,8 +1,9 @@
 import XCTest
 
 /// Puts CLEANROOM_SHARE_URL in each app's compose screen, screenshots what the app shows, and takes
-/// the URL out again. script/share-preview runs one test per app. Nothing here taps Send, every DM is
-/// the test account's chat with itself, and only testFacebookPost posts, to the account alone.
+/// the URL out again. script/share-preview runs one test per app. Every DM is the test account's chat
+/// with itself. Only testInstagram sends, and unsends after; only testFacebookPost posts, to the
+/// account alone.
 final class SharePreview: XCTestCase {
     private struct Stuck: Error, CustomStringConvertible {
         let description: String
@@ -107,8 +108,11 @@ final class SharePreview: XCTestCase {
         capture("messenger", card: card)
     }
 
+    /// Instagram draws no card until a link is sent, so this one sends it, to the account's own chat
+    /// only, screenshots it there and unsends it.
     func testInstagram() throws {
         let app = open("com.burbn.instagram", "instagram")
+        try requireOwnAccount(app)
         try tap(app.buttons["direct-inbox-tab"], "Direct messages tab")
         let search = app.searchFields["ig-text-field"]
         let newChat = app.buttons["direct-message-button"]
@@ -126,9 +130,29 @@ final class SharePreview: XCTestCase {
             "\(instagramUser). Profile picture")).firstMatch
         try tap(recipient, "account \(instagramUser)")
 
-        try compose(app, in: app.textViews["direct-keyboard-text-view"])
-        // Instagram shows no card before a message is sent, so there's none to look for.
-        capture("instagram", card: false)
+        let field = app.textViews["direct-keyboard-text-view"]
+        try compose(app, in: field)
+
+        // The chat names who it's with: in its header, or above its first message.
+        let chat = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier IN {'avatar-front-image-view', 'null-state-secondary-display-text'} "
+                + "AND (label == %@ OR label BEGINSWITH %@)", instagramUser, "\(instagramUser) ")).firstMatch
+        guard chat.waitForExistence(timeout: 10) else {
+            throw Stuck(description: "the open chat isn't \(instagramUser)'s own, so nothing was sent")
+        }
+        // A sent link reads "You sent a link" when it has a card, and as itself when it doesn't.
+        let sent = app.buttons.matching(
+            NSPredicate(format: "label ENDSWITH 'You sent a link' OR label ENDSWITH %@", url))
+        cleanUp = { [unowned self] in
+            unsend(app, sent)
+            try clear(field, in: app)
+        }
+        try tap(app.buttons["send button"], "Send")
+        guard poll(20, { !((field.value as? String) ?? "").contains(url) && sent.count > 0 }) else {
+            throw Stuck(description: "the link didn't show as sent")
+        }
+        let card = poll(20) { newest(sent)?.label.hasSuffix("You sent a link") == true }
+        capture("instagram", card: card)
     }
 
     func testFacebook() throws {
@@ -161,6 +185,39 @@ final class SharePreview: XCTestCase {
         _ = poll(30) { !posting.exists }
         let card = try showNewPost(app)
         capture("facebook-post", card: card)
+    }
+
+    // MARK: - Instagram
+
+    /// Fails unless the logged-in account is the one named, the only one a message may go to.
+    private func requireOwnAccount(_ app: XCUIApplication) throws {
+        try tap(app.buttons["profile-tab"], "Profile tab")
+        let title = app.buttons["user-switch-title-button"]
+        try wait(title, "own profile")
+        // The username sits under the profile's title. Anywhere else it could be someone else's.
+        let name = app.staticTexts[instagramUser].firstMatch
+        guard name.waitForExistence(timeout: 10), abs(name.frame.minX - title.frame.minX) < 5,
+              name.frame.minY > title.frame.minY, name.frame.minY - title.frame.maxY < 30
+        else {
+            throw Stuck(description: "the logged-in account isn't \(instagramUser), so nothing was sent")
+        }
+    }
+
+    private func newest(_ messages: XCUIElementQuery) -> XCUIElement? {
+        messages.allElementsBoundByIndex.max { $0.frame.maxY < $1.frame.maxY }
+    }
+
+    /// Unsends the newest copy of the link. Failing to is logged, not thrown: only the account sees it.
+    private func unsend(_ app: XCUIApplication, _ sent: XCUIElementQuery) {
+        let count = sent.count
+        guard let message = newest(sent) else { return }
+        message.press(forDuration: 1.2)
+        dismissIfShown(app.buttons["menu-item-Unsend"], within: 5)
+        // Instagram sometimes asks to confirm, and sometimes says it's done.
+        dismissIfShown(app.buttons["Unsend"].firstMatch, within: 3)
+        dismissIfShown(app.buttons["OK"].firstMatch, within: 3)
+        let gone = poll(10) { sent.count < count }
+        log("instagram: \(gone ? "unsent" : "unsend failed, the link is still in the account's own chat")")
     }
 
     // MARK: - Facebook

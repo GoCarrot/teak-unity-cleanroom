@@ -316,12 +316,12 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 
 ## Share previews in social apps ##
 
-`script/share-preview <url> --device <udid>` screenshots a URL typed into an Instagram DM, a Messenger chat, the Facebook post composer and Messages, with the link's preview card where the app draws one there. It sends and posts nothing without `--post`.
+`script/share-preview <url> --device <udid>` screenshots a URL typed into an Instagram DM, a Messenger chat, the Facebook post composer and Messages, with the link's preview card where the app draws one there. The one message it sends is in Instagram: the link goes to the account's own chat and is unsent after the screenshot. It posts nothing without `--post`.
 
 * It needs an iPhone set up for UI tests (as for [`test:ios`](#running-the-suite-unattended-on-ios)), with Instagram, Messenger and Facebook signed in to a test account. The app UIs were read on an iPhone 14 Pro Max on iOS 18.7 on 2026-12-16 (Instagram 459.0.0, Messenger 590.0.0, Facebook 590.1.0), and they change often.
 * Each app is driven by a UI test in `ios-driver/DriverUITests/SharePreview.swift`.
 * The Instagram and Messenger chats are the account's chat with itself: `--instagram-user` (default `teakieclaude`) and `--messenger-name` (default `Teakie Claude`).
-* Instagram's composer shows a link as plain text, so `instagram.png` has no card.
+* Instagram draws the card only on a sent message, so `instagram.png` is the sent link. The test sends only if the logged-in account is `--instagram-user` and the open chat is with it. If the unsend fails the run still passes, says so, and the link stays in that chat.
 * The new message in Messages has no recipient, so it can't be sent.
 * The URL has to be one http(s) URL with no spaces.
 * `instagram.png`, `messenger.png`, `facebook.png`, `imessage.png`, each test's log and result bundle go to `build/share-preview/<time>/`. The output says whether each app showed a card. A failed app leaves `<app>-failed.png`, its screen is dumped in its log, and the run exits 1.
