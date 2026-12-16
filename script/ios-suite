@@ -31,9 +31,9 @@ require_relative 'lib/link_page'
 require_relative 'lib/run_log_watch'
 require_relative 'lib/secret_scan'
 require_relative 'lib/suite_log'
+require_relative 'lib/ui_driver'
 
 ROOT = File.expand_path('..', __dir__)
-DRIVER_PROJECT = File.join(ROOT, 'ios-driver', 'CleanroomDriver.xcodeproj')
 CRASH_AT_ENV = 'TEAK_CLEANROOM_CRASH_AT'
 RUN_LOG = 'test-driver.log'
 SAFARI = 'com.apple.mobilesafari'
@@ -398,24 +398,6 @@ def say(message)
   $stdout.flush
 end
 
-# Copies the screenshots out of a result bundle into dir, so they outlive it.
-def keep_screenshots(bundle, dir)
-  return unless File.directory?(bundle)
-
-  Dir.mktmpdir('attachments') do |tmp|
-    _, status = Open3.capture2e('xcrun', 'xcresulttool', 'export', 'attachments', '--path', bundle, '--output-path', tmp)
-    next unless status.success? && File.exist?(File.join(tmp, 'manifest.json'))
-
-    JSON.parse(File.read(File.join(tmp, 'manifest.json'))).flat_map { |test| test['attachments'] || [] }.each do |a|
-      next unless a['exportedFileName'].to_s.end_with?('.png')
-
-      FileUtils.mkdir_p(dir)
-      name = a['suggestedHumanReadableName'].to_s.sub(/_\d+_[0-9A-F-]+\.png\z/, '.png')
-      FileUtils.cp(File.join(tmp, a['exportedFileName']), File.join(dir, name))
-    end
-  end
-end
-
 def plist_value(app, key)
   out, status = Open3.capture2('plutil', '-extract', key, 'raw', '-o', '-', File.join(app, 'Info.plist'))
   status.success? ? out.strip : nil
@@ -506,7 +488,7 @@ say "#{destination.label}, #{bundle_id} (\"#{app_name}\"), out #{out_dir}"
 say "crash requested before \"#{options[:crash_at]}\"" if options[:crash_at]
 
 # Driver
-driver_data = File.join(ROOT, 'build', 'DriverDerivedData')
+driver_data = UiDriver::DERIVED_DATA
 
 # The driver types the sandbox password into the store's sign-in prompt, and typed text can land in
 # that test's result bundle and log, and in the driver's DerivedData. After a run with a password those
@@ -521,7 +503,7 @@ check_password = lambda do
 
   purchase_one_shots.each do |name|
     bundle = File.join(out_dir, "#{name}.xcresult")
-    keep_screenshots(bundle, File.join(out_dir, "#{name}-screenshots"))
+    UiDriver.keep_screenshots(bundle, File.join(out_dir, "#{name}-screenshots"))
     FileUtils.rm_rf([bundle, File.join(out_dir, "#{name}.log")])
   end
   FileUtils.rm_rf([File.join(driver_data, 'Logs'), File.join(driver_data, 'Build', 'Intermediates.noindex', 'XCBuildData')])
@@ -544,13 +526,8 @@ at_exit do
   end
 end
 say 'building driver'
-build_cmd = ['xcodebuild', 'build-for-testing', '-project', DRIVER_PROJECT, '-scheme', 'Driver',
-             '-destination', destination.xcodebuild_destination, '-derivedDataPath', driver_data,
-             *destination.xcodebuild_extra]
-build_out, build_status = Open3.capture2e(*build_cmd)
-File.write(File.join(out_dir, 'driver-build.log'), build_out)
-abort "driver build failed, see #{File.join(out_dir, 'driver-build.log')}" unless build_status.success?
-xctestrun = Dir.glob(File.join(driver_data, 'Build', 'Products', '*.xctestrun')).max_by { |f| File.mtime(f) }
+UiDriver.build(destination.xcodebuild_destination, out_dir, destination.xcodebuild_extra)
+xctestrun = UiDriver.xctestrun
 
 # One-time setup: the driver signs the device in to the sandbox account in Settings. Its result bundle
 # and log are scrubbed and the run's files scanned on the way out, as after a purchase.
