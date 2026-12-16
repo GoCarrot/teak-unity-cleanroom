@@ -6,30 +6,30 @@ import { test } from 'node:test';
 import { openProfile } from '../lib/session.mjs';
 import { runStep } from '../share-preview.mjs';
 
-// A site that sends every visitor to its login page.
-async function signedOut(dir) {
+// A site that sends every visitor to the page at `to`.
+const sendsTo = (to) => async (dir) => {
   const context = await openProfile(dir, { headless: true });
   await context.route('**/*', (route) => route.fulfill({
     contentType: 'text/html',
-    body: route.request().url().includes('login') ? 'log in' : "<script>location.replace('/login.php')</script>"
+    body: route.request().url().endsWith(to) ? 'stopped here' : `<script>location.replace('${to}')</script>`
   }));
   return context;
-}
+};
 
-test('a signed-out profile fails the step by saying to sign in', async () => {
+async function failsBySayingToSignIn(to) {
   const dir = mkdtempSync(join(tmpdir(), 'share-step-'));
   const lines = [];
   const step = {
     page: (page) => page,
     flow: async (page) => {
       await page.goto('https://www.facebook.com/');
-      await page.waitForURL(/login/);
+      await page.waitForURL(`**${to}`);
       throw new Error('no composer');
     }
   };
   try {
     const ok = await runStep('facebook', step, dir, {
-      env: { CLEANROOM_SHARE_URL: 'https://links.example/abc' }, dir: join(dir, 'profile'), launch: signedOut,
+      env: { CLEANROOM_SHARE_URL: 'https://links.example/abc' }, dir: join(dir, 'profile'), launch: sendsTo(to),
       log: (line) => lines.push(line)
     });
     assert.equal(ok, false);
@@ -38,4 +38,11 @@ test('a signed-out profile fails the step by saying to sign in', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}
+
+test('a signed-out profile fails the step by saying to sign in',
+  () => failsBySayingToSignIn('/login.php'));
+
+test("so does Facebook's two-step check", () => failsBySayingToSignIn('/two_step_verification/authentication/'));
+
+test("so does Instagram's captcha", () => failsBySayingToSignIn('/auth_platform/recaptcha/'));

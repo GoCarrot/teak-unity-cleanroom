@@ -31,6 +31,8 @@ export function hasSession(site, cookies) {
     cookies.some((c) => c.name === name && c.value && `.${c.domain}`.endsWith(`.${site.domain}`)));
 }
 
+// The login page, or one of the checks a site puts in its way.
 export function isLoginPage(url) {
-  return /^\/(accounts\/login|login|checkpoint|challenge)\b/.test(new URL(url).pathname);
+  return /^\/(accounts\/login|login|checkpoint|challenge|two_step_verification|auth_platform\/recaptcha)\b/
+    .test(new URL(url).pathname);
 }
