@@ -143,14 +143,10 @@ final class SharePreview: XCTestCase {
     private func composeFacebookPost(_ app: XCUIApplication) throws -> Bool {
         dismissIfShown(app.buttons["Not now"].firstMatch, within: 5)  // offers to save the login
         declineTracking(app)
+        // Facebook reopens on a draft that an earlier run couldn't discard.
+        if app.textViews["composer-text-view"].waitForExistence(timeout: 2) { try discardPost(app) }
         try tap(app.buttons["inline-composer-create-post"], "What's on your mind?")
-        cleanUp = { [unowned self] in
-            dismissIfShown(app.buttons["back-arrow-button"], within: 1)
-            dismissIfShown(doneButton(app), within: 1)
-            try tap(app.buttons["composer-left-button"], "Cancel on the post")
-            dismissIfShown(app.buttons["Discard post"], within: 5)
-            try wait(app.buttons["inline-composer-create-post"], "home feed after discarding the post")
-        }
+        cleanUp = { [unowned self] in try discardPost(app) }
         let field = app.textViews["composer-text-view"]
         try tap(field, "post text")
         app.typeText(url + " ")
@@ -159,9 +155,25 @@ final class SharePreview: XCTestCase {
         return app.otherElements["link-share-preview"].waitForExistence(timeout: 20)
     }
 
+    /// Leaves whichever composer screen is up and drops the post.
+    private func discardPost(_ app: XCUIApplication) throws {
+        dismissIfShown(app.buttons["back-arrow-button"], within: 1)
+        let cancel = app.buttons["composer-left-button"]
+        if !cancel.waitForExistence(timeout: 1) {
+            // The text screen has no Cancel. Empty it first, so nothing is left to post even without Done.
+            let field = app.textViews["composer-text-view"]
+            if field.exists { try clear(field, in: app) }
+            dismissIfShown(doneButton(app), within: 1)
+        }
+        try tap(cancel, "Cancel on the post")
+        dismissIfShown(app.buttons["Discard post"], within: 5)
+        try wait(app.buttons["inline-composer-create-post"], "home feed after discarding the post")
+    }
+
     /// Facebook can open on its pitch for iOS's tracking prompt, which follows Continue.
     private func declineTracking(_ app: XCUIApplication) {
-        guard app.staticTexts["You have a say in your experience"].waitForExistence(timeout: 3) else { return }
+        let heading = app.descendants(matching: .any)["You have a say in your experience"].firstMatch
+        guard heading.waitForExistence(timeout: 3) else { return }
         app.buttons["Continue"].firstMatch.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         dismissIfShown(springboard.buttons["Ask App Not to Track"], within: 5)
