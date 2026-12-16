@@ -1,22 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { post, preview } from '../lib/facebook.mjs';
+import { fakePage as recording } from './fake-page.mjs';
 
 const URL_ = 'https://links.example/abc';
 
-// A page that does what it's told and records it. `reads` overrides what the page shows.
-function fakePage(reads = {}) {
-  const page = { calls: [] };
-  const shows = {
-    signedInName: 'Test Account', draft: URL_, hasCard: true, audience: 'Only me', sharesElsewhere: false,
-    countPosts: 0, showNewPost: { audience: 'Only me', card: true }, ...reads
-  };
-  for (const action of ['open', 'openComposer', 'type', 'discard', 'chooseOnlyMe', 'post', 'screenshotDraft',
-    'screenshotPost', ...Object.keys(shows)]) {
-    page[action] = async () => { page.calls.push(action); return shows[action]; };
-  }
-  return page;
-}
+// `reads` overrides what the page shows.
+const fakePage = (reads = {}) => recording(
+  ['open', 'openComposer', 'type', 'discard', 'chooseOnlyMe', 'post', 'screenshotDraft', 'screenshotPost'],
+  { signedInName: 'Test Account', draft: URL_, hasCard: true, audience: 'Only me', sharesElsewhere: false,
+    countPosts: 0, showNewPost: { audience: 'Only me', card: true }, ...reads });
 
 const options = { url: URL_, name: 'Test Account', shot: 'shot.png', log: () => {} };
 
