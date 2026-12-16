@@ -1,5 +1,6 @@
 // Opens the profile in a window for a person to sign in to each site. Once they close it, reopens the
 // profile headless and says which sites are still signed in. script/share-preview runs this.
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { PROFILE_DIR, SITES, hasSession, isLoginPage, openProfile } from './lib/session.mjs';
 
@@ -51,6 +52,6 @@ export async function check(dir, { launch = openProfile, log = console.log, redi
   return ok;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   process.exit(await signIn(PROFILE_DIR) ? 0 : 1);
 }

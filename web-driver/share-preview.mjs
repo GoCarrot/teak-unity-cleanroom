@@ -2,6 +2,7 @@
 //   node share-preview.mjs <step> <out dir>
 // The CLEANROOM_SHARE_* variables say what to share and as whom. Exit status: 0 done, 1 not, with why
 // on the "[driver] error:" line.
+import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PROFILE_DIR, isLoginPage, openProfile } from './lib/session.mjs';
@@ -37,7 +38,7 @@ export async function runStep(name, step, outDir, {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [name, outDir] = process.argv.slice(2);
   const step = STEPS[name];
   if (!step) {
