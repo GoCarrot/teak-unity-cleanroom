@@ -12,6 +12,14 @@ module SharePreview
     %w[imessage testMessages]
   ].freeze
 
+  # Facebook's post to the account alone. Previewing a URL makes Meta fetch it, so this goes before
+  # every preview: that way the post is the URL's first share.
+  POST = %w[facebook-post testFacebookPost].freeze
+
+  def self.steps(post: false)
+    post ? [POST, *PREVIEWS] : PREVIEWS
+  end
+
   # Why url can't be shared, or nil when it can. The driver types it into message fields, where a
   # newline would send it, so it has to be one http(s) URL with no spaces.
   def self.url_problem(url)
