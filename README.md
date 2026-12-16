@@ -327,7 +327,7 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 * `instagram.png`, `messenger.png`, `facebook.png`, `imessage.png`, each test's log and result bundle go to `build/share-preview/<time>/`. The output says whether each app showed a card. A failed app leaves `<app>-failed.png`, its screen is dumped in its log, and the run exits 1.
 * Each test takes the URL back out of the app, after a failure too. If one says the text is still in the composer, clear it on the device.
 * Don't leave the screenshots only on the machine that ran it. Attach them to the Linear issue, or upload them with `services/carrot/script/pr_screenshot_attach.sh <png>...` from the main teak-hq checkout. Anyone with an uploaded image's URL can see it, so upload only previews of dev links.
-* `--post` first posts the URL to Facebook as Only me, then takes the four previews. `facebook-post.png` is the post on the account's profile. It taps Post only when the post screen reads "Post audience, Only me" with nothing else to share to, and Only me doesn't become the account's default. Posts stay on the account.
+* `--post` first posts the URL to Facebook as Only me, then takes the four previews. `facebook-post.png` is the post on the account's profile. It taps Post only when the post screen reads "Post audience, Only me" with nothing else to share to, and Only me doesn't become the account's default. Each `--post` run leaves one Only-me post on the signed-in Facebook account (Teakie's, on that iPhone); nothing deletes it.
 * The post runs before the previews because previewing a URL makes Meta fetch it. To see what a link's first share looks like, pass a URL nobody has shared or previewed.
 
 ## Backgrounding and retry checks on a device ##
