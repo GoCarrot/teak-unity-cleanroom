@@ -101,7 +101,8 @@ final class SharePreview: XCTestCase {
         // card is one more of them than before the URL was typed.
         let domains = app.staticTexts.matching(NSPredicate(format: "label == %@", URL(string: url)!.host!))
         var before = 0
-        try compose(app, in: field) { before = domains.count }
+        // A tap in the middle of the empty field opens the attachment tray instead of the keyboard.
+        try compose(app, in: field, tappingAt: CGVector(dx: 0.8, dy: 0.35)) { before = domains.count }
         let card = poll(20) { domains.count > before }
         capture("messenger", card: card)
     }
@@ -175,8 +176,12 @@ final class SharePreview: XCTestCase {
     }
 
     /// Types the URL into a DM's empty text view, and leaves it empty again when the test ends.
-    private func compose(_ app: XCUIApplication, in field: XCUIElement, beforeTyping: () -> Void = {}) throws {
-        try tap(field, "message field")
+    private func compose(
+        _ app: XCUIApplication, in field: XCUIElement, tappingAt spot: CGVector = CGVector(dx: 0.5, dy: 0.5),
+        beforeTyping: () -> Void = {}
+    ) throws {
+        try wait(field, "message field")
+        field.coordinate(withNormalizedOffset: spot).tap()
         try clear(field, in: app)  // a draft left by hand or by a killed run
         beforeTyping()
         cleanUp = { [unowned self] in try clear(field, in: app) }
