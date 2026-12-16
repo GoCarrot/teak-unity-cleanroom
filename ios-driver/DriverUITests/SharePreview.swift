@@ -2,7 +2,8 @@ import XCTest
 
 /// Puts CLEANROOM_SHARE_URL in each app's compose screen, screenshots what the app shows, and takes
 /// the URL out again. script/share-preview runs one test per app. Every DM is the test account's chat
-/// with itself. Only testInstagram sends, and unsends after. Nothing is posted.
+/// with itself. Only testInstagram sends, and unsends after; only testFacebookPost posts, to the
+/// account alone.
 final class SharePreview: XCTestCase {
     private struct Stuck: Error, CustomStringConvertible {
         let description: String
@@ -160,6 +161,32 @@ final class SharePreview: XCTestCase {
         capture("facebook", card: card)
     }
 
+    /// Posts the URL to Facebook where only the account can see it, and screenshots the post.
+    /// Facebook fetches a link's page when it's first shared, so script/share-preview runs this before
+    /// any preview of the same URL.
+    func testFacebookPost() throws {
+        let app = open("com.facebook.Facebook", "facebook-post")
+        _ = try composeFacebookPost(app)
+        try tap(app.buttons["Next"], "Next")
+        try chooseOnlyMe(app)
+        // Read back from the screen Post is on: anything but Only me, or a second place to share to,
+        // and nothing is posted.
+        guard app.buttons["Post audience, Only me"].exists, app.buttons["Also share to..."].exists else {
+            throw Stuck(description: "the post isn't set to Only me alone, so it wasn't posted")
+        }
+        log("facebook-post: audience reads Only me, posting")
+        cleanUp = nil  // there's no draft to discard once Post is tapped
+        app.buttons["composer-post-button"].tap()
+
+        // The feed shows the app's own copy of a post while it uploads, and can go on showing it
+        // after. The profile shows what Facebook renders.
+        let posting = app.staticTexts["Posting…"]
+        _ = posting.waitForExistence(timeout: 5)
+        _ = poll(30) { !posting.exists }
+        let card = try showNewPost(app)
+        capture("facebook-post", card: card)
+    }
+
     // MARK: - Instagram
 
     /// Fails unless the logged-in account is the one named, the only one a message may go to.
@@ -193,7 +220,71 @@ final class SharePreview: XCTestCase {
         log("instagram: \(gone ? "unsent" : "unsend failed, the link is still in the account's own chat")")
     }
 
+    // MARK: - Facebook
+
+    /// Scrolls the profile to the post just made. True when its link card shows.
+    private func showNewPost(_ app: XCUIApplication) throws -> Bool {
+        try tap(app.buttons["Profile"].firstMatch, "Profile tab")
+        // An earlier run's post of the same URL has an older timestamp.
+        let stamp = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'cell-header-timestamp' AND label IN {'Just now, Only me', '1m, Only me', '2m, Only me'}"))
+            .firstMatch
+        let text = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'message-text' AND label == %@", url)).firstMatch
+        let height = app.frame.height
+        var placed = false
+        for _ in 1...3 where !placed {
+            for _ in 1...6 where !placed {
+                Thread.sleep(forTimeInterval: 2)
+                // Where the post's text is now, or a screen's scroll when it isn't loaded yet.
+                let off = stamp.exists && text.exists ? text.frame.minY - height * 0.25 : height * 0.5
+                if abs(off) < height * 0.1 {
+                    placed = true
+                } else {
+                    scroll(app, by: max(-height * 0.5, min(off, height * 0.5)))
+                }
+            }
+            // Not there yet: go back up and pull to refresh.
+            if !placed {
+                for _ in 1...8 { scroll(app, by: -height * 0.5) }
+            }
+        }
+        guard placed else {
+            throw Stuck(description: "the new post isn't on the profile; it may still have gone up")
+        }
+        let link = app.otherElements.matching(NSPredicate(format: "label ENDSWITH %@", URL(string: url)!.host!))
+        return link.allElementsBoundByIndex.contains { abs($0.frame.minY - text.frame.maxY) < 40 }
+    }
+
+    /// Drags the screen's content up by distance points (down when negative), without a fling.
+    private func scroll(_ app: XCUIApplication, by distance: CGFloat) {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let middle = CGVector(dx: app.frame.midX, dy: app.frame.midY + distance / 2)
+        origin.withOffset(middle).press(
+            forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: middle.dx, dy: middle.dy - distance)),
+            withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
     // MARK: - Facebook composer
+
+    /// Sets this post's audience to Only me without making it the account's default.
+    private func chooseOnlyMe(_ app: XCUIApplication) throws {
+        let audience = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Post audience,'")).firstMatch
+        try tap(audience, "Post audience")
+        try tap(app.buttons["See all"].firstMatch, "See all audiences")
+        try tap(app.otherElements["Only me"].firstMatch, "Only me")
+        let keep = app.otherElements["Set as default audience."].firstMatch
+        try wait(keep, "default audience checkbox")
+        if !unchecked(keep) { keep.tap() }
+        guard poll(5, { unchecked(keep) }) else {
+            throw Stuck(description: "couldn't stop Only me becoming the default audience")
+        }
+        try tap(app.buttons["Done"].firstMatch, "Done on the audience")
+    }
+
+    private func unchecked(_ checkbox: XCUIElement) -> Bool {
+        (checkbox.value as? String)?.contains("unchecked") == true
+    }
 
     /// Opens a new post with the URL in it. True when the link's card shows.
     private func composeFacebookPost(_ app: XCUIApplication) throws -> Bool {
@@ -213,6 +304,7 @@ final class SharePreview: XCTestCase {
 
     /// Leaves whichever composer screen is up and drops the post.
     private func discardPost(_ app: XCUIApplication) throws {
+        dismissIfShown(app.buttons["back-button"], within: 1)  // from the audience list
         dismissIfShown(app.buttons["back-arrow-button"], within: 1)
         let cancel = app.buttons["composer-left-button"]
         if !cancel.waitForExistence(timeout: 1) {

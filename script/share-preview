@@ -3,10 +3,11 @@
 
 # Screenshots how a URL previews when it's shared in Instagram, Messenger, Facebook and Messages, on
 # a physical iPhone whose apps are signed in to a test account. The one message it sends is in
-# Instagram, to the account's own chat, and it's unsent after. Nothing is posted. The SharePreview
-# tests in ios-driver/ work the apps; this builds them and runs one per app.
+# Instagram, to the account's own chat, and it's unsent after. With --post it also posts the URL to
+# Facebook, visible to the account alone. The SharePreview tests in ios-driver/ work the apps; this
+# builds them and runs one per step.
 #
-#   script/share-preview <url> --device <udid>
+#   script/share-preview <url> --device <udid> [--post]
 #
 # Exit status: 0 every app gave a screenshot, 1 one didn't.
 
@@ -24,6 +25,7 @@ options = { instagram_user: 'teakieclaude', messenger_name: 'Teakie Claude', set
 OptionParser.new do |o|
   o.banner = 'Usage: script/share-preview <url> --device UDID [options]'
   o.on('--device UDID', 'Physical iPhone (UDID as in xcrun xctrace list devices)') { |v| options[:device] = v }
+  o.on('--post', 'First post the URL to Facebook as Only me, and screenshot the post') { options[:post] = true }
   o.on('--out DIR', 'Where screenshots and logs go (default build/share-preview/<time>)') do |v|
     options[:out] = File.expand_path(v)
   end
@@ -64,7 +66,7 @@ env = { 'TEST_RUNNER_CLEANROOM_SHARE_URL' => url,
         'TEST_RUNNER_CLEANROOM_SHARE_MESSENGER_NAME' => options[:messenger_name],
         'TEST_RUNNER_CLEANROOM_SHARE_SETTLE' => options[:settle].to_s }
 
-results = SharePreview::PREVIEWS.map do |name, test|
+results = SharePreview.steps(post: options[:post]).map do |name, test|
   say "#{name}..."
   bundle = File.join(out_dir, "#{name}.xcresult")
   FileUtils.rm_rf(bundle)
@@ -74,7 +76,7 @@ results = SharePreview::PREVIEWS.map do |name, test|
                                             '-resultBundlePath', bundle], TEST_SECONDS)
   File.write(File.join(out_dir, "#{name}.log"), out)
   # The config and card lines; a failure's screen dump stays in the log.
-  out.lines.grep(/\[driver\] (config|\w+: (link card|unsen))/).each { |line| puts line[line.index('[driver] ')..] }
+  out.lines.grep(/\[driver\] (config|[\w-]+: (link card|audience|unsen))/).each { |line| puts line[line.index('[driver] ')..] }
   UiDriver.keep_screenshots(bundle, out_dir)
   shot = File.join(out_dir, "#{name}.png")
   note = if !status then "timed out after #{TEST_SECONDS}s"
@@ -85,5 +87,5 @@ results = SharePreview::PREVIEWS.map do |name, test|
 end
 
 puts
-results.each { |name, note, shot| puts format('%-10s %s', name, note ? "FAILED: #{note}" : shot) }
+results.each { |name, note, shot| puts format('%-13s %s', name, note ? "FAILED: #{note}" : shot) }
 exit(results.all? { |_, note, _| note.nil? } ? 0 : 1)

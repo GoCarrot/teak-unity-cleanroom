@@ -16,6 +16,13 @@ class SharePreviewTest < Minitest::Test
     end
   end
 
+  # A preview before the post would make Meta fetch the URL, and the post wouldn't be its first share.
+  def test_post_runs_before_every_preview
+    assert_equal SharePreview::POST, SharePreview.steps(post: true).first
+    assert_equal SharePreview::PREVIEWS, SharePreview.steps(post: true).drop(1)
+    assert_equal SharePreview::PREVIEWS, SharePreview.steps
+  end
+
   def test_rejects_what_is_not_a_web_url
     [nil, '', 'teak613659812345256:///store', 'a.example/x', 'https://'].each do |url|
       refute_nil SharePreview.url_problem(url), url.inspect
