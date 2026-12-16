@@ -16,7 +16,7 @@ module SharePreview
   # every preview: that way the post is the URL's first share.
   POST = %w[facebook-post testFacebookPost].freeze
 
-  # The apps a desktop browser run covers so far.
+  # The apps a desktop browser run covers.
   DESKTOP = %w[facebook].freeze
 
   def self.steps(post: false, desktop: false)
