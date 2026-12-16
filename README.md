@@ -335,7 +335,7 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 
 `web-driver/` (Node and Playwright; the first run installs both Playwright and its Chromium) is the desktop browser side of this. So far it only signs in: `script/share-preview <url> --desktop` has no app to screenshot yet.
 
-* Sign in once per laptop: `script/share-preview --desktop --sign-in` opens a window with a tab each for Instagram and Facebook. Both use the "Teakie Facebook" login in the Teakie Claude vault. Meta answers a scripted login with a "verify you're a human" puzzle, so a person has to do it. Close the window afterwards; it prints whether each site is signed in.
+* Sign in once per laptop: `script/share-preview --desktop --sign-in` opens a window with a tab each for Instagram and Facebook. Both use the "Teakie Facebook" login in the Teakie Claude vault. A person has to do it. Close the window afterwards; it prints whether each site is signed in.
 * The session is kept in `~/Library/Application Support/teak-share-preview/`, outside the checkout, so `git clean` leaves it. It's a signed-in browser profile: anyone who can read it can use the account.
 * Tests: `cd web-driver && npm test`, against local stand-ins for the sites.
 
