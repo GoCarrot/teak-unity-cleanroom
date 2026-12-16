@@ -333,11 +333,11 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 
 ### In a desktop browser ###
 
-`web-driver/` (Node and Playwright; the first run installs both Playwright and its Chromium) is the desktop browser side of this. So far it only signs in: `script/share-preview <url> --desktop` has no app to screenshot yet.
+`web-driver/` (Node and Playwright) is the desktop browser side of this. `script/share-preview --desktop` installs Playwright and its Chromium when they're missing. So far it only signs in: `script/share-preview <url> --desktop` has no app to screenshot yet.
 
-* Sign in once per laptop: `script/share-preview --desktop --sign-in` opens a window with a tab each for Instagram and Facebook. Both use the "Teakie Facebook" login in the Teakie Claude vault. A person has to do it. Close the window afterwards; it prints whether each site is signed in.
+* Sign in once per laptop, and again when a run says it's signed out or checked: `script/share-preview --desktop --sign-in` opens a window with a tab each for Instagram and Facebook. Both use the "Teakie Facebook" login in the Teakie Claude vault. A person has to do it. Close the window afterwards; it prints whether each site is signed in.
 * The session is kept in `~/Library/Application Support/teak-share-preview/`, outside the checkout, so `git clean` leaves it. It's a signed-in browser profile: anyone who can read it can use the account.
-* Tests: `cd web-driver && npm test`, against local stand-ins for the sites.
+* Tests, against local stand-ins for the sites: `cd web-driver && npm ci && npx playwright install chromium && npm test`. The first two commands are only needed once.
 
 ## Backgrounding and retry checks on a device ##
 
