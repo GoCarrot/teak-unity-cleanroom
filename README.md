@@ -316,19 +316,20 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 
 ## Share previews in social apps ##
 
-`script/share-preview <url> --device <udid>` screenshots a URL typed into an Instagram DM, a Messenger chat, the Facebook post composer and Messages, with the link's preview card where the app draws one there. The one message it sends is in Instagram: the link goes to the account's own chat and is unsent after the screenshot. It posts nothing without `--post`.
+`script/share-preview <url> --device <udid>` screenshots how a URL looks in an Instagram DM, a Messenger chat, the Facebook post composer and Messages. Messenger, Facebook and Messages are shot with nothing sent, with the link's preview card where the app draws one there. Instagram is shot on a sent message: the link goes to the account's own chat, and the test then unsends it. It posts nothing without `--post`.
 
 * It needs an iPhone set up for UI tests (as for [`test:ios`](#running-the-suite-unattended-on-ios)), with Instagram, Messenger and Facebook signed in to a test account. The app UIs were read on an iPhone 14 Pro Max on iOS 18.7 on 2026-12-16 (Instagram 459.0.0, Messenger 590.0.0, Facebook 590.1.0), and they change often.
 * Each app is driven by a UI test in `ios-driver/DriverUITests/SharePreview.swift`.
 * The Instagram and Messenger chats are the account's chat with itself: `--instagram-user` (default `teakieclaude`) and `--messenger-name` (default `Teakie Claude`).
-* Instagram draws the card only on a sent message, so `instagram.png` is the sent link. The test sends only if the logged-in account is `--instagram-user` and the open chat is with it. If the unsend fails the run still passes, says so, and the link stays in that chat.
+* Instagram draws the card only on a sent message, so `instagram.png` is the sent link. The test sends only if the logged-in account is `--instagram-user` and the open chat is with it.
 * The new message in Messages has no recipient, so it can't be sent.
+* `--post` first posts the URL to Facebook as Only me, then takes the four previews. It taps Post only when the post screen's rows read exactly "Post audience, Only me" and "Also share to...", and Only me doesn't become the account's default.
+* The post runs before the previews, so none of them has handled the URL first. To see what a link's first share looks like, pass a URL nobody has shared or previewed.
 * The URL has to be one http(s) URL with no spaces.
-* `instagram.png`, `messenger.png`, `facebook.png`, `imessage.png`, each test's log and result bundle go to `build/share-preview/<time>/`. The output says whether each app showed a card. A failed app leaves `<app>-failed.png`, its screen is dumped in its log, and the run exits 1.
-* Each test takes the URL back out of the app, after a failure too. If one says the text is still in the composer, clear it on the device.
+* `instagram.png`, `messenger.png`, `facebook.png`, `imessage.png` (and `facebook-post.png`, the post on the account's profile, with `--post`), each test's log and result bundle go to `build/share-preview/<time>/`. The output says whether each app showed a card. A failed app leaves `<app>-failed.png`, its screen is dumped in its log, and the run exits 1.
+* Each test takes the URL back out of the app's compose field, after a failure too. If one says the text is still in the composer, clear it on the device.
+* Two things can stay behind. Each `--post` run leaves one Only-me post on the signed-in Facebook account (Teakie's, on that iPhone); nothing deletes it. And if Instagram's unsend fails, the run still passes and says so: unsend the link by hand in the account's own chat.
 * Don't leave the screenshots only on the machine that ran it. Attach them to the Linear issue, or upload them with `services/carrot/script/pr_screenshot_attach.sh <png>...` from the main teak-hq checkout. Anyone with an uploaded image's URL can see it, so upload only previews of dev links.
-* `--post` first posts the URL to Facebook as Only me, then takes the four previews. `facebook-post.png` is the post on the account's profile. It taps Post only when the post screen reads "Post audience, Only me" with nothing else to share to, and Only me doesn't become the account's default. Each `--post` run leaves one Only-me post on the signed-in Facebook account (Teakie's, on that iPhone); nothing deletes it.
-* The post runs before the previews because previewing a URL makes Meta fetch it. To see what a link's first share looks like, pass a URL nobody has shared or previewed.
 
 ## Backgrounding and retry checks on a device ##
 
