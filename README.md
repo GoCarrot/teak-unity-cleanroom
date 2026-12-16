@@ -333,7 +333,7 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 
 ### In a desktop browser ###
 
-`script/share-preview <url> --desktop [--post]` does the same on the sites themselves, in a headless browser driven by `web-driver/` (Node and Playwright; `--desktop` installs both Playwright and its Chromium when they're missing). It covers the Facebook post composer, and `--post`, so far.
+`script/share-preview <url> --desktop [--post]` does the same on the sites themselves, in a headless browser driven by `web-driver/` (Node and Playwright; `--desktop` installs both Playwright and its Chromium when they're missing). It covers the Facebook post composer and `--post`.
 
 * Sign in once per laptop, and again when a run says it's signed out or checked: `script/share-preview --desktop --sign-in` opens a window with a tab each for Instagram and Facebook. Both use the "Teakie Facebook" login in the Teakie Claude vault. A person has to do it. Close the window afterwards; it prints whether each site is signed in.
 * The session is kept in `~/Library/Application Support/teak-share-preview/`, outside the checkout, so `git clean` leaves it. It's a signed-in browser profile: anyone who can read it can use the account.

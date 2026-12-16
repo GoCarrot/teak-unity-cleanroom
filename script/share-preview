@@ -10,7 +10,7 @@
 #   script/share-preview <url> --device <udid> [--post]
 #
 # With --desktop it uses the sites in a browser instead, through web-driver/, on a profile a person has
-# signed in once with --sign-in. A desktop run covers the Facebook post composer (and --post) so far.
+# signed in once with --sign-in. A desktop run covers the Facebook post composer (and --post).
 #
 #   script/share-preview <url> --desktop [--post]
 #   script/share-preview --desktop --sign-in

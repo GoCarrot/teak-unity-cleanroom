@@ -9,7 +9,7 @@ export async function requireOwnAccount(site, name) {
   }
 }
 
-// Autocorrect or a dropped key would preview some other link.
+// The composer can end up holding something other than the URL.
 export function requireDraft(draft, url) {
   if (draft.trim() !== url) throw new Stuck(`the composer holds "${draft.trim()}", not the URL`);
 }
