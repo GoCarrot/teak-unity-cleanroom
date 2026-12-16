@@ -73,7 +73,7 @@ results = SharePreview::PREVIEWS.map do |name, test|
                                             '-resultBundlePath', bundle], TEST_SECONDS)
   File.write(File.join(out_dir, "#{name}.log"), out)
   # The config and card lines; a failure's screen dump stays in the log.
-  out.lines.grep(/^\[driver\] (config|\w+: link card)/).each { |line| puts line }
+  out.lines.grep(/\[driver\] (config|\w+: link card)/).each { |line| puts line[line.index('[driver] ')..] }
   UiDriver.keep_screenshots(bundle, out_dir)
   shot = File.join(out_dir, "#{name}.png")
   note = if !status then "timed out after #{TEST_SECONDS}s"

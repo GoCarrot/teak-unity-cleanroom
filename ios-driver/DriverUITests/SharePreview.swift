@@ -97,9 +97,12 @@ final class SharePreview: XCTestCase {
         guard title.label == messengerName else { throw Stuck(description: "opened \(title.label)'s chat") }
 
         let field = app.textViews["composer-input-field"]
-        try compose(app, in: field)
-        // The card's last line is the link's domain.
-        let card = app.staticTexts[URL(string: url)!.host!].waitForExistence(timeout: 20)
+        // The card's last line is the link's domain. A link already in the chat shows it too, so the
+        // card is one more of them than before the URL was typed.
+        let domains = app.staticTexts.matching(NSPredicate(format: "label == %@", URL(string: url)!.host!))
+        var before = 0
+        try compose(app, in: field) { before = domains.count }
+        let card = poll(20) { domains.count > before }
         capture("messenger", card: card)
     }
 
@@ -141,7 +144,7 @@ final class SharePreview: XCTestCase {
         try tap(app.buttons["inline-composer-create-post"], "What's on your mind?")
         cleanUp = { [unowned self] in
             dismissIfShown(app.buttons["back-arrow-button"], within: 1)
-            dismissIfShown(app.buttons["composer-right-button"], within: 1)
+            dismissIfShown(doneButton(app), within: 1)
             try tap(app.buttons["composer-left-button"], "Cancel on the post")
             dismissIfShown(app.buttons["Discard post"], within: 5)
             try wait(app.buttons["inline-composer-create-post"], "home feed after discarding the post")
@@ -150,8 +153,15 @@ final class SharePreview: XCTestCase {
         try tap(field, "post text")
         app.typeText(url + " ")
         try expectURL(in: field)
-        try tap(app.buttons["composer-right-button"], "Done")
+        try tap(doneButton(app), "Done")
         return app.otherElements["link-share-preview"].waitForExistence(timeout: 20)
+    }
+
+    /// The text screen's right-hand button, only while it reads Done. Apps put Post in that slot, and
+    /// a post made from here would go to the account's default audience.
+    private func doneButton(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == 'composer-right-button' AND label == 'Done'"))
+            .firstMatch
     }
 
     // MARK: - Helpers
@@ -165,9 +175,10 @@ final class SharePreview: XCTestCase {
     }
 
     /// Types the URL into a DM's empty text view, and leaves it empty again when the test ends.
-    private func compose(_ app: XCUIApplication, in field: XCUIElement) throws {
+    private func compose(_ app: XCUIApplication, in field: XCUIElement, beforeTyping: () -> Void = {}) throws {
         try tap(field, "message field")
         try clear(field, in: app)  // a draft left by hand or by a killed run
+        beforeTyping()
         cleanUp = { [unowned self] in try clear(field, in: app) }
         app.typeText(url + " ")
         try expectURL(in: field)
