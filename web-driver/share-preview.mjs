@@ -5,10 +5,15 @@
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import * as facebook from './lib/facebook.mjs';
 import { PROFILE_DIR, isLoginPage, openProfile } from './lib/session.mjs';
+import { facebookPage } from './pages/facebook.mjs';
 
 // flow says what may be done; page works the site's controls.
-export const STEPS = {};  // none yet: each app's step comes with its page controls
+export const STEPS = {
+  facebook: { flow: facebook.preview, page: facebookPage },
+  'facebook-post': { flow: facebook.post, page: facebookPage }
+};
 
 export async function runStep(name, step, outDir, {
   env = process.env, dir = PROFILE_DIR, launch = openProfile, log = console.log

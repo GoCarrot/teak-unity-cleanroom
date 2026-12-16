@@ -10,7 +10,7 @@
 #   script/share-preview <url> --device <udid> [--post]
 #
 # With --desktop it uses the sites in a browser instead, through web-driver/, on a profile a person has
-# signed in once with --sign-in. No app has a desktop step yet, so a desktop run says so and fails.
+# signed in once with --sign-in. A desktop run covers the Facebook post composer (and --post) so far.
 #
 #   script/share-preview <url> --desktop [--post]
 #   script/share-preview --desktop --sign-in
@@ -42,8 +42,8 @@ OptionParser.new do |o|
   end
   o.on('--instagram-user NAME', "The account's own username, whose DM gets the URL " \
                                 "(default #{options[:instagram_user]})") { |v| options[:instagram_user] = v }
-  o.on('--messenger-name NAME', "The account's own name, whose chat gets the URL " \
-                                "(default #{options[:messenger_name]})") { |v| options[:messenger_name] = v }
+  o.on('--messenger-name NAME', "The account's own name: whose chat gets the URL, and who has to be " \
+                                "signed in on desktop (default #{options[:messenger_name]})") { |v| options[:messenger_name] = v }
   o.on('--settle SECONDS', Integer, "Wait for a card's image before each screenshot " \
                                     "(default #{options[:settle]})") { |v| options[:settle] = v }
   o.on('--allow-provisioning-updates',
