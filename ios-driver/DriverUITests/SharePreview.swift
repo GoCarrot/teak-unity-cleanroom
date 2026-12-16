@@ -28,7 +28,7 @@ final class SharePreview: XCTestCase {
         log("config url=\(url) instagram_user=\(instagramUser) messenger_name=\(messengerName) settle=\(Int(settle))")
         guard URL(string: url)?.host != nil else { throw Stuck(description: "no CLEANROOM_SHARE_URL") }
         addUIInterruptionMonitor(withDescription: "permission prompts") { alert in
-            let deny = alert.buttons.matching(NSPredicate(format: "label IN {'Don’t Allow', 'Not Now'}")).firstMatch
+            let deny = alert.buttons.matching(NSPredicate(format: "label IN {'Don’t Allow', 'Not Now', 'Ask App Not to Track'}")).firstMatch
             guard deny.exists else { return false }
             deny.tap()
             return true
@@ -142,6 +142,7 @@ final class SharePreview: XCTestCase {
     /// Opens a new post with the URL in it. True when the link's card shows.
     private func composeFacebookPost(_ app: XCUIApplication) throws -> Bool {
         dismissIfShown(app.buttons["Not now"].firstMatch, within: 5)  // offers to save the login
+        declineTracking(app)
         try tap(app.buttons["inline-composer-create-post"], "What's on your mind?")
         cleanUp = { [unowned self] in
             dismissIfShown(app.buttons["back-arrow-button"], within: 1)
@@ -156,6 +157,14 @@ final class SharePreview: XCTestCase {
         try expectURL(in: field)
         try tap(doneButton(app), "Done")
         return app.otherElements["link-share-preview"].waitForExistence(timeout: 20)
+    }
+
+    /// Facebook can open on its pitch for iOS's tracking prompt, which follows Continue.
+    private func declineTracking(_ app: XCUIApplication) {
+        guard app.staticTexts["You have a say in your experience"].waitForExistence(timeout: 3) else { return }
+        app.buttons["Continue"].firstMatch.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        dismissIfShown(springboard.buttons["Ask App Not to Track"], within: 5)
     }
 
     /// The text screen's right-hand button, only while it reads Done. Apps put Post in that slot, and

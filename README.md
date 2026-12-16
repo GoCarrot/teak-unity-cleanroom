@@ -322,7 +322,7 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 * Each app is driven by a UI test in `ios-driver/DriverUITests/SharePreview.swift`.
 * The Instagram and Messenger chats are the account's chat with itself: `--instagram-user` (default `teakieclaude`) and `--messenger-name` (default `Teakie Claude`).
 * Instagram's composer shows a link as plain text, so `instagram.png` has no card.
-* The new message in Messages has no recipient, so it can't be sent. On that iPhone it's the SMS composer ("Text Message • SMS").
+* The new message in Messages has no recipient, so it can't be sent.
 * The URL has to be one http(s) URL with no spaces.
 * `instagram.png`, `messenger.png`, `facebook.png`, `imessage.png`, each test's log and result bundle go to `build/share-preview/<time>/`. The output says whether each app showed a card. A failed app leaves `<app>-failed.png`, its screen is dumped in its log, and the run exits 1.
 * Each test takes the URL back out of the app, after a failure too. If one says the text is still in the composer, clear it on the device.
