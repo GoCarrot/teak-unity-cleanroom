@@ -24,10 +24,10 @@ require 'socket'
 require 'time'
 require 'tmpdir'
 require_relative 'lib/device_rows'
+require_relative 'lib/ui_driver'
 
 ROOT = File.expand_path('..', __dir__)
 PAGE_DIR = File.join(ROOT, 'safari-links')
-DRIVER_PROJECT = File.join(ROOT, 'ios-driver', 'CleanroomDriver.xcodeproj')
 LINK_MODE_MARKER = 'safari-link-mode'
 SAFARI = 'com.apple.mobilesafari'
 
@@ -163,16 +163,12 @@ end
 
 # Builds the XCUITest driver for the device unless asked not to, and returns its .xctestrun.
 def build_driver(options, udid, out_dir, extra)
-  driver_data = File.join(ROOT, 'build', 'DriverDerivedData')
   unless options[:skip_driver_build]
     say 'building driver'
-    build_out, build_status = run('xcodebuild', 'build-for-testing', '-project', DRIVER_PROJECT, '-scheme', 'Driver',
-                                  '-destination', "id=#{udid}", '-derivedDataPath', driver_data, *extra)
-    File.write(File.join(out_dir, 'driver-build.log'), build_out)
-    abort "driver build failed, see #{File.join(out_dir, 'driver-build.log')}" unless build_status.success?
+    UiDriver.build("id=#{udid}", out_dir, extra)
   end
-  xctestrun = Dir.glob(File.join(driver_data, 'Build', 'Products', '*iphoneos*.xctestrun')).max_by { |f| File.mtime(f) }
-  abort "no device driver under #{driver_data}, run without --skip-driver-build" unless xctestrun
+  xctestrun = UiDriver.xctestrun('*iphoneos*.xctestrun')
+  abort "no device driver under #{UiDriver::DERIVED_DATA}, run without --skip-driver-build" unless xctestrun
   xctestrun
 end
 
