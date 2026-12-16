@@ -331,6 +331,14 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 * Two things can stay behind. Each `--post` run leaves one Only-me post on the signed-in Facebook account (Teakie's, on that iPhone); nothing deletes it. And if Instagram's unsend fails, the run still passes and says so: unsend the link by hand in the account's own chat.
 * Don't leave the screenshots only on the machine that ran it. Attach them to the Linear issue, or upload them with `services/carrot/script/pr_screenshot_attach.sh <png>...` from the main teak-hq checkout. Anyone with an uploaded image's URL can see it, so upload only previews of dev links.
 
+### In a desktop browser ###
+
+`web-driver/` (Node and Playwright; the first run installs both Playwright and its Chromium) is the desktop browser side of this. So far it only signs in: `script/share-preview <url> --desktop` has no app to screenshot yet.
+
+* Sign in once per laptop: `script/share-preview --desktop --sign-in` opens a window with a tab each for Instagram and Facebook. Both use the "Teakie Facebook" login in the Teakie Claude vault. Meta answers a scripted login with a "verify you're a human" puzzle, so a person has to do it. Close the window afterwards; it prints whether each site is signed in.
+* The session is kept in `~/Library/Application Support/teak-share-preview/`, outside the checkout, so `git clean` leaves it. It's a signed-in browser profile: anyone who can read it can use the account.
+* Tests: `cd web-driver && npm test`, against local stand-ins for the sites.
+
 ## Backgrounding and retry checks on a device ##
 
 Numbered rows check that player properties survive backgrounding, that requests retry, and (row 8) the Settings link. They're modes on the two runners, so the suite stays off:

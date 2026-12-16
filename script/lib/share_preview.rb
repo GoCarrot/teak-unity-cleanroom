@@ -16,8 +16,12 @@ module SharePreview
   # every preview: that way the post is the URL's first share.
   POST = %w[facebook-post testFacebookPost].freeze
 
-  def self.steps(post: false)
-    post ? [POST, *PREVIEWS] : PREVIEWS
+  # The apps a desktop browser run covers so far.
+  DESKTOP = %w[facebook].freeze
+
+  def self.steps(post: false, desktop: false)
+    previews = desktop ? PREVIEWS.select { |name, _| DESKTOP.include?(name) } : PREVIEWS
+    post ? [POST, *previews] : previews
   end
 
   # Why url can't be shared, or nil when it can. The driver types it into message fields, where a

@@ -1,0 +1,11 @@
+{
+  "name": "cleanroom-web-driver",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "playwright": "1.66.0"
+  }
+}

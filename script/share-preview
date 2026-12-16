@@ -9,6 +9,12 @@
 #
 #   script/share-preview <url> --device <udid> [--post]
 #
+# With --desktop it uses the sites in a browser instead, through web-driver/, on a profile a person has
+# signed in once with --sign-in. No app has a desktop step yet, so a desktop run says so and fails.
+#
+#   script/share-preview <url> --desktop [--post]
+#   script/share-preview --desktop --sign-in
+#
 # Exit status: 0 every app gave a screenshot, 1 one didn't.
 
 require 'fileutils'
@@ -16,6 +22,7 @@ require 'optparse'
 require_relative 'lib/deadline'
 require_relative 'lib/share_preview'
 require_relative 'lib/ui_driver'
+require_relative 'lib/web_driver'
 
 # Each app's test gets this long before it's stopped, so a stuck device can't hold the run.
 TEST_SECONDS = 300
@@ -23,8 +30,12 @@ TEST_SECONDS = 300
 options = { instagram_user: 'teakieclaude', messenger_name: 'Teakie Claude', settle: 10, out: nil,
             allow_provisioning_updates: false }
 OptionParser.new do |o|
-  o.banner = 'Usage: script/share-preview <url> --device UDID [options]'
+  o.banner = 'Usage: script/share-preview <url> (--device UDID | --desktop) [options]'
   o.on('--device UDID', 'Physical iPhone (UDID as in xcrun xctrace list devices)') { |v| options[:device] = v }
+  o.on('--desktop', 'Use the sites in a desktop browser instead of the iPhone') { options[:desktop] = true }
+  o.on('--sign-in', 'With --desktop: open its browser for a person to sign in to the test accounts') do
+    options[:sign_in] = true
+  end
   o.on('--post', 'First post the URL to Facebook as Only me, and screenshot the post') { options[:post] = true }
   o.on('--out DIR', 'Where screenshots and logs go (default build/share-preview/<time>)') do |v|
     options[:out] = File.expand_path(v)
@@ -41,10 +52,17 @@ OptionParser.new do |o|
   end
 end.parse!
 
+abort '--desktop takes no --device' if options[:desktop] && options[:device]
+if options[:sign_in]
+  abort '--sign-in goes with --desktop' unless options[:desktop]
+  WebDriver.install
+  exit(system('node', File.join(WebDriver::DIR, 'sign-in.mjs')) ? 0 : 1)
+end
+
 url = ARGV.shift
 problem = SharePreview.url_problem(url)
-abort "#{problem}: script/share-preview <url> --device <udid>" if problem
-abort 'missing --device' unless options[:device]
+abort "#{problem}: script/share-preview <url> (--device <udid> | --desktop)" if problem
+abort 'missing --device or --desktop' unless options[:device] || options[:desktop]
 
 def say(message)
   puts "[share-preview] #{message}"
@@ -53,35 +71,49 @@ end
 
 out_dir = options[:out] || File.join(UiDriver::ROOT, 'build', 'share-preview', Time.now.strftime('%Y%m%d-%H%M%S'))
 FileUtils.mkdir_p(out_dir)
-destination = "id=#{options[:device]}"
-extra = options[:allow_provisioning_updates] ? %w[-allowProvisioningUpdates -allowProvisioningDeviceRegistration] : []
+share = { 'CLEANROOM_SHARE_URL' => url,
+          'CLEANROOM_SHARE_INSTAGRAM_USER' => options[:instagram_user],
+          'CLEANROOM_SHARE_MESSENGER_NAME' => options[:messenger_name],
+          'CLEANROOM_SHARE_SETTLE' => options[:settle].to_s }
 
-say "device #{options[:device]}, #{url}, out #{out_dir}"
-say 'building driver'
-UiDriver.build(destination, out_dir, extra)
-xctestrun = UiDriver.xctestrun('*iphoneos*.xctestrun')
+# run_step runs one app's step, leaves its screenshot in out_dir and returns [output, status].
+if options[:desktop]
+  say "desktop browser, #{url}, out #{out_dir}"
+  WebDriver.install
+  run_step = lambda do |name, _test|
+    capture_with_deadline(share, ['node', File.join(WebDriver::DIR, 'share-preview.mjs'), name, out_dir], TEST_SECONDS)
+  end
+else
+  destination = "id=#{options[:device]}"
+  extra = options[:allow_provisioning_updates] ? %w[-allowProvisioningUpdates -allowProvisioningDeviceRegistration] : []
+  say "device #{options[:device]}, #{url}, out #{out_dir}"
+  say 'building driver'
+  UiDriver.build(destination, out_dir, extra)
+  xctestrun = UiDriver.xctestrun('*iphoneos*.xctestrun')
+  env = share.transform_keys { |key| "TEST_RUNNER_#{key}" }
+  run_step = lambda do |name, test|
+    bundle = File.join(out_dir, "#{name}.xcresult")
+    FileUtils.rm_rf(bundle)
+    result = capture_with_deadline(env, ['xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
+                                         '-destination', destination,
+                                         "-only-testing:DriverUITests/SharePreview/#{test}", *extra,
+                                         '-resultBundlePath', bundle], TEST_SECONDS)
+    UiDriver.keep_screenshots(bundle, out_dir)
+    result
+  end
+end
 
-env = { 'TEST_RUNNER_CLEANROOM_SHARE_URL' => url,
-        'TEST_RUNNER_CLEANROOM_SHARE_INSTAGRAM_USER' => options[:instagram_user],
-        'TEST_RUNNER_CLEANROOM_SHARE_MESSENGER_NAME' => options[:messenger_name],
-        'TEST_RUNNER_CLEANROOM_SHARE_SETTLE' => options[:settle].to_s }
-
-results = SharePreview.steps(post: options[:post]).map do |name, test|
+results = SharePreview.steps(post: options[:post], desktop: options[:desktop]).map do |name, test|
   say "#{name}..."
-  bundle = File.join(out_dir, "#{name}.xcresult")
-  FileUtils.rm_rf(bundle)
-  out, status = capture_with_deadline(env, ['xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
-                                            '-destination', destination,
-                                            "-only-testing:DriverUITests/SharePreview/#{test}", *extra,
-                                            '-resultBundlePath', bundle], TEST_SECONDS)
+  out, status = run_step.call(name, test)
   File.write(File.join(out_dir, "#{name}.log"), out)
   # The config and card lines; a failure's screen dump stays in the log.
   out.lines.grep(/\[driver\] (config|[\w-]+: (link card|audience|unsen))/).each { |line| puts line[line.index('[driver] ')..] }
-  UiDriver.keep_screenshots(bundle, out_dir)
   shot = File.join(out_dir, "#{name}.png")
   note = if !status then "timed out after #{TEST_SECONDS}s"
-         elsif !status.success? then out[/error: -\[[^\]]+\] : (.+)$/, 1] || "failed, see #{name}.log"
-         elsif !File.exist?(shot) then 'passed, but no screenshot came out of the result bundle'
+         elsif !status.success?
+           out[/error: -\[[^\]]+\] : (.+)$/, 1] || out[/^\[driver\] error: (.+)$/, 1] || "failed, see #{name}.log"
+         elsif !File.exist?(shot) then 'passed, but no screenshot came out'
          end
   [name, note, shot]
 end
