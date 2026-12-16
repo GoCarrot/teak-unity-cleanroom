@@ -7,11 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		6F552E01F678D55AC3C0FA84 /* SharePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE789E56C9880D06B2BFF300 /* SharePreview.swift */; };
 		6F552E01F678D55AC3C0FA83 /* SandboxSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE789E56C9880D06B2BFF2F9 /* SandboxSheet.swift */; };
 		D0000000000000000000A001 /* Driver.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000000B001 /* Driver.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		DE789E56C9880D06B2BFF300 /* SharePreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharePreview.swift; sourceTree = "<group>"; };
 		D0000000000000000000B001 /* Driver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Driver.swift; sourceTree = "<group>"; };
 		D0000000000000000000B002 /* DriverUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DriverUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE789E56C9880D06B2BFF2F9 /* SandboxSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SandboxSheet.swift; sourceTree = "<group>"; };
@@ -41,6 +43,7 @@
 			children = (
 				D0000000000000000000B001 /* Driver.swift */,
 				DE789E56C9880D06B2BFF2F9 /* SandboxSheet.swift */,
+				DE789E56C9880D06B2BFF300 /* SharePreview.swift */,
 			);
 			path = DriverUITests;
 			sourceTree = "<group>";
@@ -107,6 +110,7 @@
 			files = (
 				D0000000000000000000A001 /* Driver.swift in Sources */,
 				6F552E01F678D55AC3C0FA83 /* SandboxSheet.swift in Sources */,
+				6F552E01F678D55AC3C0FA84 /* SharePreview.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

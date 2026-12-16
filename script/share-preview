@@ -1,0 +1,88 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Screenshots how a URL previews when it's shared in Instagram, Messenger, Facebook and Messages, on
+# a physical iPhone whose apps are signed in to a test account. Nothing is sent or posted. The
+# SharePreview tests in ios-driver/ work the apps; this builds them and runs one per app.
+#
+#   script/share-preview <url> --device <udid>
+#
+# Exit status: 0 every app gave a screenshot, 1 one didn't.
+
+require 'fileutils'
+require 'optparse'
+require_relative 'lib/deadline'
+require_relative 'lib/share_preview'
+require_relative 'lib/ui_driver'
+
+# Each app's test gets this long before it's stopped, so a stuck device can't hold the run.
+TEST_SECONDS = 300
+
+options = { instagram_user: 'teakieclaude', messenger_name: 'Teakie Claude', settle: 10, out: nil,
+            allow_provisioning_updates: false }
+OptionParser.new do |o|
+  o.banner = 'Usage: script/share-preview <url> --device UDID [options]'
+  o.on('--device UDID', 'Physical iPhone (UDID as in xcrun xctrace list devices)') { |v| options[:device] = v }
+  o.on('--out DIR', 'Where screenshots and logs go (default build/share-preview/<time>)') do |v|
+    options[:out] = File.expand_path(v)
+  end
+  o.on('--instagram-user NAME', "The account's own username, whose DM gets the URL " \
+                                "(default #{options[:instagram_user]})") { |v| options[:instagram_user] = v }
+  o.on('--messenger-name NAME', "The account's own name, whose chat gets the URL " \
+                                "(default #{options[:messenger_name]})") { |v| options[:messenger_name] = v }
+  o.on('--settle SECONDS', Integer, "Wait for a card's image before each screenshot " \
+                                    "(default #{options[:settle]})") { |v| options[:settle] = v }
+  o.on('--allow-provisioning-updates',
+       'Let Xcode register the device and create profiles on the shared Apple team') do
+    options[:allow_provisioning_updates] = true
+  end
+end.parse!
+
+url = ARGV.shift
+problem = SharePreview.url_problem(url)
+abort "#{problem}: script/share-preview <url> --device <udid>" if problem
+abort 'missing --device' unless options[:device]
+
+def say(message)
+  puts "[share-preview] #{message}"
+  $stdout.flush
+end
+
+out_dir = options[:out] || File.join(UiDriver::ROOT, 'build', 'share-preview', Time.now.strftime('%Y%m%d-%H%M%S'))
+FileUtils.mkdir_p(out_dir)
+destination = "id=#{options[:device]}"
+extra = options[:allow_provisioning_updates] ? %w[-allowProvisioningUpdates -allowProvisioningDeviceRegistration] : []
+
+say "device #{options[:device]}, #{url}, out #{out_dir}"
+say 'building driver'
+UiDriver.build(destination, out_dir, extra)
+xctestrun = UiDriver.xctestrun('*iphoneos*.xctestrun')
+
+env = { 'TEST_RUNNER_CLEANROOM_SHARE_URL' => url,
+        'TEST_RUNNER_CLEANROOM_SHARE_INSTAGRAM_USER' => options[:instagram_user],
+        'TEST_RUNNER_CLEANROOM_SHARE_MESSENGER_NAME' => options[:messenger_name],
+        'TEST_RUNNER_CLEANROOM_SHARE_SETTLE' => options[:settle].to_s }
+
+results = SharePreview::PREVIEWS.map do |name, test|
+  say "#{name}..."
+  bundle = File.join(out_dir, "#{name}.xcresult")
+  FileUtils.rm_rf(bundle)
+  out, status = capture_with_deadline(env, ['xcodebuild', 'test-without-building', '-xctestrun', xctestrun,
+                                            '-destination', destination,
+                                            "-only-testing:DriverUITests/SharePreview/#{test}", *extra,
+                                            '-resultBundlePath', bundle], TEST_SECONDS)
+  File.write(File.join(out_dir, "#{name}.log"), out)
+  # The config and card lines; a failure's screen dump stays in the log.
+  out.lines.grep(/^\[driver\] (config|\w+: link card)/).each { |line| puts line }
+  UiDriver.keep_screenshots(bundle, out_dir)
+  shot = File.join(out_dir, "#{name}.png")
+  note = if !status then "timed out after #{TEST_SECONDS}s"
+         elsif !status.success? then out[/error: -\[[^\]]+\] : (.+)$/, 1] || "failed, see #{name}.log"
+         elsif !File.exist?(shot) then 'passed, but no screenshot came out of the result bundle'
+         end
+  [name, note, shot]
+end
+
+puts
+results.each { |name, note, shot| puts format('%-10s %s', name, note ? "FAILED: #{note}" : shot) }
+exit(results.all? { |_, note, _| note.nil? } ? 0 : 1)

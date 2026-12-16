@@ -314,6 +314,18 @@ ffmpeg -y -f lavfi -i color=c=red:s=320x160:r=15 -f lavfi -i color=c=white:s=40x
 
 A run doesn't read these files. After remaking one, upload it as the banner or large media of `test_animated_small`, under Notifications on Teak SDK - Dev (app `613659812345256`).
 
+## Share previews in social apps ##
+
+`script/share-preview <url> --device <udid>` screenshots how a URL previews in an Instagram DM, a Messenger chat, the Facebook post composer and Messages. It sends and posts nothing.
+
+* It needs an iPhone set up for UI tests (as for [`test:ios`](#running-the-suite-unattended-on-ios)), with Instagram, Messenger and Facebook signed in to a test account. The app UIs were read on an iPhone 14 Pro Max on iOS 18.7 (`device:ios18`) on 2026-12-16, and they change often.
+* Each DM is the account's chat with itself: `--instagram-user` (default `teakieclaude`) and `--messenger-name` (default `Teakie Claude`). The Messages one has no recipient, so it can't be sent.
+* Instagram shows a link as plain text until the message is sent, so its screenshot has no card.
+* That iPhone has no iMessage sign-in, so `imessage.png` is the SMS composer of Messages.
+* The URL has to be one http(s) URL with no spaces.
+* `instagram.png`, `messenger.png`, `facebook.png`, `imessage.png`, each test's log and result bundle go to `build/share-preview/<time>/`. The output says whether each app showed a card. A failed app leaves `<app>-failed.png`, its screen is dumped in its log, and the run exits 1.
+* Each test takes the URL back out of the app, after a failure too. If one says the text is still in the composer, clear it on the device.
+
 ## Backgrounding and retry checks on a device ##
 
 Numbered rows check that player properties survive backgrounding, that requests retry, and (row 8) the Settings link. They're modes on the two runners, so the suite stays off:
