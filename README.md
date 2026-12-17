@@ -329,7 +329,7 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 * `instagram.png`, `messenger.png`, `facebook.png`, `imessage.png` (and `facebook-post.png`, the post on the account's profile, with `--post`), each test's log and result bundle go to `build/share-preview/<time>/`. The output says whether each app showed a card. A failed app leaves `<app>-failed.png`, its screen is dumped in its log, and the run exits 1.
 * Each test takes the URL back out of the app's compose field, after a failure too. If one says the text is still in the composer, clear it on the device.
 * Two things can stay behind. Each `--post` run leaves one Only-me post on the signed-in Facebook account (Teakie's, on that iPhone); nothing deletes it. And if Instagram's unsend fails, the run still passes and says so: unsend the link by hand in the account's own chat.
-* Don't leave the screenshots only on the machine that ran it. Attach them to the Linear issue, or upload them with `services/carrot/script/pr_screenshot_attach.sh <png>...` from the main teak-hq checkout. Anyone with an uploaded image's URL can see it, so upload only previews of dev links.
+* Don't leave the screenshots only on the machine that ran it. Attach them to the Linear issue, or upload them with `script/pr_screenshot_attach.sh <image>...` from the main teak-hq checkout. Anyone with an uploaded image's URL can see it, so upload only previews of dev links.
 
 ### In a desktop browser ###
 
