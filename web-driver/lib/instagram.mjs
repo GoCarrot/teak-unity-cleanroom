@@ -26,6 +26,7 @@ export async function preview(instagram, { url, user, shot, log }) {
     await instagram.clearDraft();
   };
   await withCleanUp(cleanUp, async () => {
+    await instagram.listDrawn(url);
     await instagram.type(url);
     requireDraft(await instagram.draft(), url);
     sending = true;  // from here it may be in the chat, even if the click fails

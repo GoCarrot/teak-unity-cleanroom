@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Stuck } from '../lib/guards.mjs';
 import { preview } from '../lib/instagram.mjs';
 import { fakePage } from './fake-page.mjs';
 
 const options = { url: 'https://links.example/abc', user: 'test.account', shot: 'shot.png', log: () => {} };
 const own = { id: '100', ownId: '100', viewer: 'test.account', others: [], group: false };
 const page = (reads = {}) => fakePage(
-  ['open', 'openOwnChat', 'type', 'send', 'screenshotSent', 'clearDraft'],
+  ['open', 'openOwnChat', 'listDrawn', 'type', 'send', 'screenshotSent', 'clearDraft'],
   { signedInName: 'test.account', chat: own, draft: options.url, hasSent: true, hasCard: true,
     unsend: true, ...reads });
 
@@ -60,4 +61,15 @@ test('says so when the link is left in the chat', async () => {
   const lines = [];
   await preview(page({ unsend: false }), { ...options, log: (line) => lines.push(line) });
   assert.match(lines.join('\n'), /unsend failed, the link is still in the account's own chat/);
+});
+
+test('types and sends nothing when the chat list never draws, and says nothing of an unsend', async () => {
+  const late = page();
+  late.listDrawn = async () => { late.calls.push('listDrawn'); throw new Stuck("the chat's messages didn't all draw, so nothing was sent"); };
+  const lines = [];
+  await assert.rejects(preview(late, { ...options, log: (line) => lines.push(line) }), /didn't all draw/);
+  assert.ok(!late.calls.includes('type'));
+  assert.ok(!late.calls.includes('send'));
+  assert.ok(!late.calls.includes('unsend'));
+  assert.deepEqual(lines, []);
 });

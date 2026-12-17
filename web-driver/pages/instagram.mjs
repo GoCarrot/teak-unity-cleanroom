@@ -20,15 +20,6 @@ export function instagramPage(page, { settle }) {
 
   const shown = (locator, timeout) => locator.waitFor({ timeout }).then(() => true, () => false);
 
-  // Waits for the page to draw every message the data says holds the URL.
-  async function drawn(url) {
-    const want = inData(url);
-    const until = Date.now() + 30000;
-    while (await sent(url).count() < want) {
-      if (Date.now() > until) throw new Stuck("the chat's messages didn't all draw, so nothing was sent");
-      await page.waitForTimeout(250);
-    }
-  }
 
   // Loads a chat, keeping the thread data the page asks for as it does.
   async function load(address) {
@@ -90,9 +81,19 @@ export function instagramPage(page, { settle }) {
 
     draft: () => box.innerText(),
 
+    // Waits for the page to draw every message the data says holds the URL, so this run's is counted
+    // after them. Call it before send.
+    async listDrawn(url) {
+      const want = inData(url);
+      const until = Date.now() + 30000;
+      while (await sent(url).count() < want) {
+        if (Date.now() > until) throw new Stuck("the chat's messages didn't all draw, so nothing was sent");
+        await page.waitForTimeout(250);
+      }
+    },
+
     async send(url) {
       before = inData(url);
-      await drawn(url);
       await box.press('Enter');
     },
 

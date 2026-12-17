@@ -67,11 +67,11 @@ const thread = `${chrome}
 </script>`;
 
 // The chat starts with an earlier message of the same link, as after a run whose unsend failed.
-async function run({ others = [], unsends = true, drawDelay = 0, old = true } = {}) {
+async function run({ others = [], unsends = true, drawDelay = 0 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'share-instagram-'));
   const context = await openProfile(join(dir, 'profile'), { headless: true });
   await context.addCookies([{ name: 'ds_user_id', value: '7', domain: '.instagram.com', path: '/' }]);
-  let messages = old ? [{ id: 'old', url: LINK }] : [];
+  let messages = [{ id: 'old', url: LINK }];
   const hits = [];
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
