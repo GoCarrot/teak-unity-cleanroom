@@ -17,7 +17,10 @@ export async function preview(instagram, { url, user, shot, log }) {
   let sending = false;
   const cleanUp = async () => {
     if (sending) {
-      const gone = await instagram.unsend(url).catch(() => false);
+      const gone = await instagram.unsend(url).catch((error) => {
+        log(`[driver] instagram: unsend stopped: ${error.message.split('\n')[0]}`);
+        return false;
+      });
       log(`[driver] instagram: ${gone ? 'unsent' : "unsend failed, the link is still in the account's own chat"}`);
     }
     await instagram.clearDraft();

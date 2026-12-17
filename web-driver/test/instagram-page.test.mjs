@@ -36,7 +36,7 @@ const thread = `${chrome}
   <div role="textbox" contenteditable="true" aria-placeholder="Message..." id="box" style="min-height: 20px"></div>
 </main>
 <div role="dialog" id="menu" hidden><button id="unsend">Unsend</button></div>
-<div role="dialog" id="sure" hidden><h1>Unsend message?</h1><button id="yes">Unsend</button><button>Cancel</button></div>
+<div role="dialog" id="sure" hidden><div role="heading" aria-level="1"><h1>Unsend message?</h1> This will remove the message for everyone.</div><button id="yes">Unsend</button><button>Cancel</button></div>
 <script>
   let chosen;
   const show = ({ id, url }, card) => {

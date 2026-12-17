@@ -103,7 +103,7 @@ export function instagramPage(page, { settle }) {
       for (let up = 0; up < 6 && !await own.getByRole('button', { name }).count(); up++) own = own.locator('xpath=..');
       await own.getByRole('button', { name }).click();
       await page.getByRole('dialog').getByRole('button', { name: /^Unsend/ }).click();
-      await page.getByRole('heading', { name: 'Unsend message?' }).waitFor();
+      await page.getByRole('heading', { name: 'Unsend message?', exact: true }).waitFor();
       await page.getByRole('dialog').getByRole('button', { name: 'Unsend', exact: true }).last().click();
       await message.waitFor({ state: 'detached' });
       await load(page.url());

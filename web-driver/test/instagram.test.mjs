@@ -53,7 +53,7 @@ test('says so when unsending throws', async () => {
   stuck.unsend = async () => { throw new Error('no Unsend button'); };
   const lines = [];
   await preview(stuck, { ...options, log: (line) => lines.push(line) });
-  assert.match(lines.join('\n'), /unsend failed, the link is still in the account's own chat/);
+  assert.match(lines.join('\n'), /unsend stopped: no Unsend button\n.*unsend failed, the link is still in the account's own chat/);
 });
 
 test('says so when the link is left in the chat', async () => {
