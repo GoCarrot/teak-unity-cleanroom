@@ -14,7 +14,21 @@ export function instagramPage(page, { settle }) {
   let thread;  // what Instagram's page was told about the open chat
   let before = 0;  // messages with the URL that were there before this run's
 
+  // How many of the chat's loaded messages hold the URL, by the data the page was given: the page
+  // draws its list later than the data comes, so counting what's drawn can come up short.
+  const inData = (url) => (thread?.slide_messages?.edges ?? []).filter((edge) => JSON.stringify(edge).includes(url)).length;
+
   const shown = (locator, timeout) => locator.waitFor({ timeout }).then(() => true, () => false);
+
+  // Waits for the page to draw every message the data says holds the URL.
+  async function drawn(url) {
+    const want = inData(url);
+    const until = Date.now() + 30000;
+    while (await sent(url).count() < want) {
+      if (Date.now() > until) throw new Stuck("the chat's messages didn't all draw, so nothing was sent");
+      await page.waitForTimeout(250);
+    }
+  }
 
   // Loads a chat, keeping the thread data the page asks for as it does.
   async function load(address) {
@@ -77,7 +91,8 @@ export function instagramPage(page, { settle }) {
     draft: () => box.innerText(),
 
     async send(url) {
-      before = await sent(url).count();
+      before = inData(url);
+      await drawn(url);
       await box.press('Enter');
     },
 
@@ -91,7 +106,7 @@ export function instagramPage(page, { settle }) {
       await sent(url).nth(before).screenshot({ path });
     },
 
-    // Unsends this run's message. True once a reload no longer shows it.
+    // Unsends this run's message. True once a reload's data no longer holds it.
     async unsend(url) {
       const message = sent(url).nth(before);
       if (!await shown(message, 5000)) return false;
@@ -107,7 +122,7 @@ export function instagramPage(page, { settle }) {
       await page.getByRole('dialog').getByRole('button', { name: 'Unsend', exact: true }).last().click();
       await message.waitFor({ state: 'detached' });
       await load(page.url());
-      return !await shown(sent(url).nth(before), 5000);
+      return inData(url) <= before;
     },
 
     async clearDraft() {

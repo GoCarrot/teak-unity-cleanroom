@@ -67,11 +67,11 @@ const thread = `${chrome}
 </script>`;
 
 // The chat starts with an earlier message of the same link, as after a run whose unsend failed.
-async function run({ others = [], unsends = true } = {}) {
+async function run({ others = [], unsends = true, drawDelay = 0, old = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'share-instagram-'));
   const context = await openProfile(join(dir, 'profile'), { headless: true });
   await context.addCookies([{ name: 'ds_user_id', value: '7', domain: '.instagram.com', path: '/' }]);
-  let messages = [{ id: 'old', url: LINK }];
+  let messages = old ? [{ id: 'old', url: LINK }] : [];
   const hits = [];
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -80,10 +80,14 @@ async function run({ others = [], unsends = true } = {}) {
     if (url.pathname === '/api/graphql') {
       return json({ data: { get_slide_thread_nullable: { as_ig_direct_thread: {
         thread_key: '100', users: others.map((username) => ({ username })), is_group: false,
+        slide_messages: { edges: messages.map((m) => ({ node: { id: m.id, text: m.url } })) },
         viewer: { id: '7', username: 'test.account', interop_messaging_user_fbid: '100' }
       } } } });
     }
-    if (url.pathname === '/messages') return json(messages);
+    if (url.pathname === '/messages') {
+      await new Promise((resolve) => setTimeout(resolve, drawDelay));  // the list draws later than the data
+      return json(messages);
+    }
     if (url.pathname === '/send') {
       messages = [...messages, { id: 'new', url: url.searchParams.get('url') }];
       return json(messages.at(-1));
@@ -124,6 +128,19 @@ test('sends nothing when the chat’s data names someone else', async () => {
 
 test('says so when the message is still there after a reload', async () => {
   const { lines, left } = await run({ unsends: false });
+  assert.match(lines, /unsend failed, the link is still in the account's own chat/);
+  assert.deepEqual(left, ['old', 'new']);
+});
+
+test('waits for a late-drawn list, so it unsends its own message and says so', async () => {
+  const { error, lines, left } = await run({ drawDelay: 2000 });
+  assert.equal(error, null);
+  assert.match(lines, /instagram: unsent/);
+  assert.deepEqual(left, ['old']);
+});
+
+test('says so when the message is still there after a late-drawn reload', async () => {
+  const { lines, left } = await run({ unsends: false, drawDelay: 6000 });
   assert.match(lines, /unsend failed, the link is still in the account's own chat/);
   assert.deepEqual(left, ['old', 'new']);
 });
