@@ -6,11 +6,14 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as facebook from './lib/facebook.mjs';
+import * as instagram from './lib/instagram.mjs';
 import { PROFILE_DIR, isLoginPage, openProfile } from './lib/session.mjs';
 import { facebookPage } from './pages/facebook.mjs';
+import { instagramPage } from './pages/instagram.mjs';
 
 // flow says what may be done; page works the site's controls.
 export const STEPS = {
+  instagram: { flow: instagram.preview, page: instagramPage },
   facebook: { flow: facebook.preview, page: facebookPage },
   'facebook-post': { flow: facebook.post, page: facebookPage }
 };
@@ -20,14 +23,15 @@ export async function runStep(name, step, outDir, {
 } = {}) {
   const url = env.CLEANROOM_SHARE_URL;
   const account = env.CLEANROOM_SHARE_MESSENGER_NAME;
+  const user = env.CLEANROOM_SHARE_INSTAGRAM_USER;
   const settle = Number(env.CLEANROOM_SHARE_SETTLE ?? 10);
-  log(`[driver] config url=${url} messenger_name=${account} settle=${settle}`);
+  log(`[driver] config url=${url} instagram_user=${user} messenger_name=${account} settle=${settle}`);
 
   const context = await launch(dir, { headless: true });
   try {
     const page = context.pages()[0] ?? await context.newPage();
     try {
-      await step.flow(step.page(page, { settle }), { url, name: account, shot: join(outDir, `${name}.png`), log });
+      await step.flow(step.page(page, { settle }), { url, user, name: account, shot: join(outDir, `${name}.png`), log });
       return true;
     } catch (error) {
       const why = isLoginPage(page.url())
