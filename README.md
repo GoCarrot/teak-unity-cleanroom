@@ -333,12 +333,12 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 
 ### In a desktop browser ###
 
-`script/share-preview <url> --desktop [--post]` does the same on the sites themselves, in a headless browser driven by `web-driver/` (Node and Playwright; `--desktop` installs both Playwright and its Chromium when they're missing). It covers the Instagram DM, the Facebook post composer and `--post`.
+`script/share-preview <url> --desktop [--post]` does the same on the sites themselves, in a headless browser driven by `web-driver/` (Node and Playwright; `--desktop` installs both Playwright and its Chromium when they're missing). It covers the Instagram DM, the Facebook post composer and `--post`. Without `--post` it still sends one real message, the link in the Instagram DM to the account's own chat, and unsends it.
 
 * Sign in once per laptop, and again when a run says it's signed out or checked: `script/share-preview --desktop --sign-in` opens a window with a tab each for Instagram and Facebook. Both use the "Teakie Facebook" login in the Teakie Claude vault. A person has to do it. Close the window afterwards; it prints whether each site is signed in.
 * The session is kept in `~/Library/Application Support/teak-share-preview/`, outside the checkout, so `git clean` leaves it. It's a signed-in browser profile: anyone who can read it can use the account.
-* A run fails, typing nothing, unless the signed-in Facebook name is `--messenger-name` (default `Teakie Claude`), despite the flag's name. On Instagram the signed-in username has to be `--instagram-user`.
-* Instagram draws the card only on a sent message, so `instagram.png` is the sent link. The run sends only if the open chat's own data shows nobody in it but the account, then unsends it. If the unsend fails, the run still passes and says so: unsend the link by hand in the account's own chat.
+* A run fails, typing nothing, unless the signed-in Facebook name is `--messenger-name` (default `Teakie Claude`, despite the flag's name) and the signed-in Instagram username is `--instagram-user` (default `teakieclaude`).
+* As on the iPhone, `instagram.png` is the sent link. The run sends only when the open chat lists no other member, isn't a group, and has the account's own id. If the unsend fails, the run prints `instagram: unsend failed` and the link stays in the chat: unsend it by hand.
 * `--post` sets Only me for that post itself and leaves the account's default audience alone. It posts only when the composer then reads Only me and nothing else is shared to, and reads Only me back from the post. Each run leaves that post behind.
 * If it says the new post "may still have gone up", look at the profile before running again. If the post is there, check that it reads Only me, and delete it if it doesn't. Running again posts again either way, and needs a new URL to show a first share.
 * `instagram.png`, `facebook.png` and `facebook-post.png` land in `build/share-preview/<time>/` and show only the message, the composer or the post.
