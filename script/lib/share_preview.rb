@@ -17,7 +17,7 @@ module SharePreview
   POST = %w[facebook-post testFacebookPost].freeze
 
   # The apps a desktop browser run covers.
-  DESKTOP = %w[facebook].freeze
+  DESKTOP = %w[instagram facebook].freeze
 
   def self.steps(post: false, desktop: false)
     previews = desktop ? PREVIEWS.select { |name, _| DESKTOP.include?(name) } : PREVIEWS

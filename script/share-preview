@@ -10,7 +10,8 @@
 #   script/share-preview <url> --device <udid> [--post]
 #
 # With --desktop it uses the sites in a browser instead, through web-driver/, on a profile a person has
-# signed in once with --sign-in. A desktop run covers the Facebook post composer (and --post).
+# signed in once with --sign-in. A desktop run covers the Instagram DM, the
+# Facebook post composer (and --post).
 #
 #   script/share-preview <url> --desktop [--post]
 #   script/share-preview --desktop --sign-in
@@ -40,8 +41,8 @@ OptionParser.new do |o|
   o.on('--out DIR', 'Where screenshots and logs go (default build/share-preview/<time>)') do |v|
     options[:out] = File.expand_path(v)
   end
-  o.on('--instagram-user NAME', "The account's own username, whose DM gets the URL " \
-                                "(default #{options[:instagram_user]})") { |v| options[:instagram_user] = v }
+  o.on('--instagram-user NAME', "The account's own username, whose DM gets the URL, and who has to " \
+                                "be signed in on desktop (default #{options[:instagram_user]})") { |v| options[:instagram_user] = v }
   o.on('--messenger-name NAME', "The account's own name: whose chat gets the URL, and who has to be " \
                                 "signed in on desktop (default #{options[:messenger_name]})") { |v| options[:messenger_name] = v }
   o.on('--settle SECONDS', Integer, "Wait for a card's image before each screenshot " \

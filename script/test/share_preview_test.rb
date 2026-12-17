@@ -29,6 +29,10 @@ class SharePreviewTest < Minitest::Test
     refute_includes names, 'imessage'
   end
 
+  def test_desktop_previews_instagram_then_facebook
+    assert_equal %w[instagram facebook], SharePreview.steps(desktop: true).map(&:first)
+  end
+
   def test_rejects_what_is_not_a_web_url
     [nil, '', 'teak613659812345256:///store', 'a.example/x', 'https://'].each do |url|
       refute_nil SharePreview.url_problem(url), url.inspect
