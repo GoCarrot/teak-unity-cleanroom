@@ -46,7 +46,7 @@ const home = ({ applies }) => `
     composer.remove();
   };
   leave.onclick = () => { drop.hidden = false; };
-  drop.onclick = () => { fetch('/dropped'); composer.remove(); drop.remove(); };
+  drop.onclick = async () => { await fetch('/dropped'); composer.remove(); drop.remove(); };
 </script>`;
 
 const entry = (audience) => `
