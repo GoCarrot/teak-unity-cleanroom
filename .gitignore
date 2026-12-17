@@ -115,3 +115,4 @@ Assets/Plugins/Android/assets/api_key.txt*
 Assets/Plugins/Android/AndroidManifest.xml*
 Assets/Resources/TeakSettings.asset*
 iOSResources/Unity-iPhone/Unity-iPhone.entitlements
+web-driver/node_modules/

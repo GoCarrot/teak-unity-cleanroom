@@ -23,6 +23,12 @@ class SharePreviewTest < Minitest::Test
     assert_equal SharePreview::PREVIEWS, SharePreview.steps
   end
 
+  def test_desktop_steps_post_first_and_skip_messages
+    names = SharePreview.steps(desktop: true, post: true).map(&:first)
+    assert_equal 'facebook-post', names.first
+    refute_includes names, 'imessage'
+  end
+
   def test_rejects_what_is_not_a_web_url
     [nil, '', 'teak613659812345256:///store', 'a.example/x', 'https://'].each do |url|
       refute_nil SharePreview.url_problem(url), url.inspect
