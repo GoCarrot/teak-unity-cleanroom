@@ -23,6 +23,27 @@ class SharePreviewTest < Minitest::Test
     assert_equal SharePreview::PREVIEWS, SharePreview.steps
   end
 
+  # A failed post may already have fetched the URL, so a preview after it would spoil the first share.
+  def test_a_failed_post_stops_the_run_before_any_preview
+    ran = []
+    results = SharePreview.run(SharePreview.steps(post: true)) do |name, _test|
+      ran << name
+      [name, name == 'facebook-post' ? 'timed out after 900s' : nil, "#{name}.png"]
+    end
+    assert_equal %w[facebook-post], ran
+    assert_equal %w[facebook-post], results.map(&:first)
+  end
+
+  def test_a_passed_post_runs_every_preview
+    ran = []
+    results = SharePreview.run(SharePreview.steps(post: true)) do |name, _test|
+      ran << name
+      [name, nil, "#{name}.png"]
+    end
+    assert_equal %w[facebook-post instagram messenger facebook imessage], ran
+    assert_equal ran, results.map(&:first)
+  end
+
   def test_desktop_steps_post_first_and_skip_messages
     names = SharePreview.steps(desktop: true, post: true).map(&:first)
     assert_equal 'facebook-post', names.first
