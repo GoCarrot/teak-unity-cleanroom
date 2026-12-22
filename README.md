@@ -325,6 +325,7 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 * The new message in Messages has no recipient, so it can't be sent.
 * `--post` first posts the URL to Facebook as Only me, then takes the four previews. It taps Post only when the post screen's rows read exactly "Post audience, Only me" and "Also share to...", and Only me doesn't become the account's default.
 * The post runs before the previews, so none of them has handled the URL first. To see what a link's first share looks like, pass a URL nobody has shared or previewed.
+* If the post fails, times out or passes without a screenshot, the previews don't run and the run exits 1. The link may already have been fetched, so a re-run needs a new URL.
 * The URL has to be one http(s) URL with no spaces.
 * `instagram.png`, `messenger.png`, `facebook.png`, `imessage.png` (and `facebook-post.png`, the post on the account's profile, with `--post`), each test's log and result bundle go to `build/share-preview/<time>/`. The output says whether each app showed a card. A failed app leaves `<app>-failed.png`, its screen is dumped in its log, and the run exits 1.
 * Each test takes the URL back out of the app's compose field, after a failure too. If one says the text is still in the composer, clear it on the device.
@@ -340,6 +341,7 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 * A run fails, typing nothing, unless the signed-in Facebook name is `--messenger-name` (default `Teakie Claude`, despite the flag's name) and the signed-in Instagram username is `--instagram-user` (default `teakieclaude`).
 * As on the iPhone, `instagram.png` is the sent link. The run sends only when the open chat lists no other member, isn't a group, and has the account's own id. If the unsend fails, the run prints `instagram: unsend failed` and the link stays in the chat: unsend it by hand. A step stopped at its 300-second limit gets no clean-up and prints nothing about it, so look in the chat after a timeout.
 * `--post` sets Only me for that post itself and leaves the account's default audience alone. It posts only when the composer then reads Only me and nothing else is shared to, and reads Only me back from the post. Each run leaves that post behind.
+* If the post step fails, times out or passes without a screenshot, the other steps don't run and the run exits 1. The link may already have been fetched, so a re-run needs a new URL.
 * If it says the new post "may still have gone up", look at the profile before running again. If the post is there, check that it reads Only me, and delete it if it doesn't. Running again posts again either way, and needs a new URL to show a first share.
 * `instagram.png`, `facebook.png` and `facebook-post.png` land in `build/share-preview/<time>/` and show only the message, the composer or the post.
 * `<app>-failed.png`, in the same place, is the whole page, which can show other people's names and photos. Don't attach, upload or send it anywhere.

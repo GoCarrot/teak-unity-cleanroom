@@ -24,6 +24,19 @@ module SharePreview
     post ? [POST, *previews] : previews
   end
 
+  # Runs each [name, test] step in order through the block, which returns [name, note, shot]; note is
+  # nil on success. A failed post stops the run: the URL may already be fetched, so a preview after it
+  # would spoil the first share. Returns the results so far.
+  def self.run(steps)
+    results = []
+    steps.each do |name, test|
+      result = yield name, test
+      results << result
+      break if name == POST.first && result[1]
+    end
+    results
+  end
+
   # Why url can't be shared, or nil when it can. The driver types it into message fields, where a
   # newline would send it, so it has to be one http(s) URL with no spaces.
   def self.url_problem(url)

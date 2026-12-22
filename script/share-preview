@@ -104,7 +104,8 @@ else
   end
 end
 
-results = SharePreview.steps(post: options[:post], desktop: options[:desktop]).map do |name, test|
+steps = SharePreview.steps(post: options[:post], desktop: options[:desktop])
+results = SharePreview.run(steps) do |name, test|
   say "#{name}..."
   out, status = run_step.call(name, test)
   File.write(File.join(out_dir, "#{name}.log"), out)
@@ -121,4 +122,7 @@ end
 
 puts
 results.each { |name, note, shot| puts format('%-13s %s', name, note ? "FAILED: #{note}" : shot) }
+if results.size < steps.size
+  puts "The post failed, so the previews didn't run. The link may already have been fetched: use a new URL to re-run."
+end
 exit(results.all? { |_, note, _| note.nil? } ? 0 : 1)
