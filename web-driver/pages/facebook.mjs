@@ -22,10 +22,13 @@ export function facebookPage(page, { settle }) {
       `a[href="${url}"]`].join(', '));
   };
   let newPost;
-  // A comment box's name varies with who can see the comment; these two
-  // selectors were written on 2026-12-23 without a live run.
-  const commentBox = () => page.getByRole('textbox', { name: /^Write a (public )?comment/i }).first();
-  const commentsWith = (text) => page.locator('[aria-label^="Comment by"]').filter({ hasText: text });
+  // A post's link opens it in a dialog named for its author, over a feed that can have comment boxes
+  // of its own, so everything about the comment is looked for inside the dialog.
+  const postDialog = page.getByRole('dialog', { name: /['’]s Post$/ });
+  // A comment box's name varies with who can see the comment. The "Comment by" label was written on
+  // 2026-12-23 without a live run.
+  const commentBox = () => postDialog.getByRole('textbox', { name: /^Write a (public )?comment/i }).first();
+  const commentsWith = (text) => postDialog.locator('[aria-label^="Comment by"]').filter({ hasText: text });
 
   const pause = () => page.waitForTimeout(settle * 1000);
   const shown = (locator, timeout) => locator.waitFor({ timeout }).then(() => true, () => false);
@@ -140,8 +143,9 @@ export function facebookPage(page, { settle }) {
       await commentBox().waitFor({ timeout: 30000 });
     },
 
-    // Who the post is by, read from the post's own heading.
-    postAuthor: async () => (await page.getByRole('article').first().getByRole('heading').first().innerText().catch(() => null))?.trim(),
+    // Who the post is by, read from the dialog's title, "<author>'s Post".
+    postAuthor: async () => (await postDialog.getByRole('heading', { name: /['’]s Post$/ }).innerText().catch(() => null))
+      ?.trim().replace(/['’]s Post$/, ''),
 
     countComments: (text) => commentsWith(text).count(),
 
