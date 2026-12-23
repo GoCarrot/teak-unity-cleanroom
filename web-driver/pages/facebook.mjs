@@ -25,8 +25,8 @@ export function facebookPage(page, { settle }) {
   // A post's link opens it in a dialog named for its author, over a feed that can have comment boxes
   // of its own, so everything about the comment is looked for inside the dialog.
   const postDialog = page.getByRole('dialog', { name: /['’]s Post$/ });
-  // A comment box's name varies with who can see the comment. Run live on 2026-12-23 at be39eb6
-  // (C-3456), the comment steps went through here.
+  // A comment box's name varies with who can see the comment. Run live on 2026-12-23 at be39eb6,
+  // the comment steps went through here.
   const commentBox = () => postDialog.getByRole('textbox', { name: /^Write a (public )?comment/i }).first();
   const commentsWith = (text) => postDialog.locator('[aria-label^="Comment by"]').filter({ hasText: text });
 

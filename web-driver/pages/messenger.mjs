@@ -1,5 +1,5 @@
 // Messenger on the web: finding and working the controls. lib/messenger.mjs decides what may be done
-// with them. Run live on 2026-12-23 at be39eb6 (C-3456): the message-requests and Spam folders and the
+// with them. Run live on 2026-12-23 at be39eb6: the message-requests and Spam folders and the
 // template buttons. Not run live: the chat list row (that thread was in Spam), l.facebook.com links
 // (the button's URL came back unwrapped), and the same-tab link stop in opens().
 import { Stuck } from '../lib/guards.mjs';
