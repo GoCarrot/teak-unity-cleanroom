@@ -22,8 +22,8 @@ export function facebookPage(page, { settle }) {
       `a[href="${url}"]`].join(', '));
   };
   let newPost;
-  // A comment box's name varies with who can see the comment; the markup is read from memory of
-  // 2026-12 pages, not from a run, so the first live run is what confirms these.
+  // A comment box's name varies with who can see the comment; these two
+  // selectors were written on 2026-12-23 without a live run.
   const commentBox = () => page.getByRole('textbox', { name: /^Write a (public )?comment/i }).first();
   const commentsWith = (text) => page.locator('[aria-label^="Comment by"]').filter({ hasText: text });
 

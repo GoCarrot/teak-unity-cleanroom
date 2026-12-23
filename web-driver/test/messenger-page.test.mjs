@@ -1,6 +1,6 @@
-// Messenger's page controls against a stand-in. The stand-in is written from memory of how the pages
-// looked in 2026-12, not from a run: it checks the code's own logic (the href comes back untouched, a
-// PIN prompt is seen), and the first live run is what checks the selectors. Nothing leaves the machine.
+// Messenger's page controls against a stand-in. The stand-in was written on 2026-12-23 from memory of
+// the pages, without a live run: it checks the code's own logic (the href comes back untouched, a PIN
+// prompt is seen), not the real selectors. Nothing leaves the machine.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -2,8 +2,8 @@
 // may be done with it.
 import { Stuck } from './guards.mjs';
 
-// Opens the thread with `thread` (the Page's name) and prints its latest buttons as Messenger gives
-// them: each link's title and its href, the l.facebook.com wrapper included, so the redirect is part
+// Opens the thread with `thread` (the Page's name) and prints every button in it, oldest first, as
+// Messenger gives them: each link's title and its href, the l.facebook.com wrapper included, so the redirect is part
 // of what gets claimed. Sends nothing.
 export async function read(messenger, { thread, shot, log }) {
   if (!thread) throw new Stuck('CLEANROOM_MESSENGER_THREAD is needed, so nothing was read');

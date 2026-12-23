@@ -1,6 +1,5 @@
 // Messenger on the web: finding and working the controls. lib/messenger.mjs decides what may be done
-// with them. The markup is read from memory of 2026-12 pages, not from a run, so the first live run
-// is what confirms these.
+// with them. The selectors were written on 2026-12-23 without a live run.
 import { Stuck } from '../lib/guards.mjs';
 
 const MESSAGES = 'https://www.facebook.com/messages/';
