@@ -84,3 +84,26 @@ test('finds a thread in Spam and reads where its template button opens, without 
   ]);
   assert.deepEqual(served.filter((url) => url.startsWith('https://links.example/')), []);
 });
+
+// A template button that navigates the thread's own tab instead of opening a new one.
+const sameTabThread = `
+<div role="main">
+  <div><div onclick="location.href = '${LINK}'"><span>Claim reward</span></div></div>
+</div>`;
+
+test('reads where a template button goes without loading it, even when it navigates the same tab', async () => {
+  const served = [];
+  const { error, lines } = await run((url) => {
+    served.push(url);
+    const { pathname } = new URL(url);
+    if (pathname === '/messages/requests/') return requests;
+    if (pathname === '/messages/requests/t/1') return sameTabThread;
+    return '<div role="main">No chats</div>';
+  });
+  assert.equal(error, null);
+  assert.deepEqual(lines, [
+    '[driver] messenger: thread with Test Page is in message requests > Spam',
+    `[driver] messenger: button "Claim reward" -> ${LINK}`
+  ]);
+  assert.deepEqual(served.filter((url) => url.startsWith('https://links.example/')), []);
+});

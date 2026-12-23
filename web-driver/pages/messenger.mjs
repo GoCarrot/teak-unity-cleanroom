@@ -13,18 +13,18 @@ export function messengerPage(page, { settle }) {
   const password = page.locator('input[type="password"]');
   const main = page.getByRole('main');
 
-  // Where a click opens a new tab to. The tab's first request is recorded and aborted, so reading a
-  // reward link doesn't load it.
+  // Where a click goes to, in a new tab or in this one. The first top-level navigation is recorded and
+  // aborted, so reading a reward link doesn't load it.
   async function opens(target) {
     const context = page.context();
     let found;
     const url = new Promise((resolve) => { found = resolve; });
     const block = (route) => {
       const request = route.request();
-      // A new tab's first request can have no frame yet.
-      let elsewhere = true;
-      try { elsewhere = request.frame().page() !== page; } catch {}
-      if (!elsewhere || !request.isNavigationRequest()) return route.fallback();
+      // A new tab's first request can have no frame yet. A frame inside the page isn't the button's target.
+      let top = true;
+      try { top = request.frame().parentFrame() === null; } catch {}
+      if (!top || !request.isNavigationRequest()) return route.fallback();
       found(request.url());
       return route.abort();
     };
@@ -36,6 +36,9 @@ export function messengerPage(page, { settle }) {
       return opened;
     } finally {
       for (const tab of context.pages()) if (tab !== page) await tab.close();
+      // An aborted navigation in this tab leaves an error page that keeps trying the link again, so
+      // go back to the thread before the block comes off.
+      if (page.url().startsWith('chrome-error:')) await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => {});
       await context.unroute('**/*', block);
     }
   }
