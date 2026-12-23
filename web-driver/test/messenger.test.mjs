@@ -7,7 +7,7 @@ const WRAPPED = 'https://l.facebook.com/l.php?u=https%3A%2F%2Flinks.example%2Fab
 
 const fakePage = (reads = {}) => recording(
   ['open', 'openThread', 'screenshotThread'],
-  { asksForPinOrRestore: null, buttons: [{ title: 'Claim reward', href: WRAPPED }], ...reads });
+  { asksForPinOrRestore: null, openThread: 'the chat list', buttons: [{ title: 'Claim reward', href: WRAPPED }], ...reads });
 
 const options = (lines = []) => ({ thread: 'Test Page', shot: 'shot.png', log: (l) => lines.push(l) });
 
@@ -15,7 +15,10 @@ test('prints each button with its href exactly as Messenger has it, then screens
   const lines = [];
   const page = fakePage();
   await read(page, options(lines));
-  assert.deepEqual(lines, [`[driver] messenger: button "Claim reward" -> ${WRAPPED}`]);
+  assert.deepEqual(lines, [
+    '[driver] messenger: thread with Test Page is in the chat list',
+    `[driver] messenger: button "Claim reward" -> ${WRAPPED}`
+  ]);
   assert.equal(page.calls.at(-1), 'screenshotThread');
 });
 

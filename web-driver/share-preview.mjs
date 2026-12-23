@@ -28,7 +28,9 @@ export const STEPS = {
     page: facebookPage
   },
   'messenger-read': {
-    flow: (page, { shot, log, env }) => messenger.read(page, { thread: env.CLEANROOM_MESSENGER_THREAD, shot, log }),
+    flow: (page, { shot, log, env }) => messenger.read(page, {
+      thread: env.CLEANROOM_MESSENGER_THREAD, button: env.CLEANROOM_MESSENGER_BUTTON || undefined, shot, log
+    }),
     page: messengerPage
   }
 };
