@@ -45,3 +45,29 @@ export async function post(facebook, { url, name, shot, log }) {
     await facebook.screenshotPost(shot);
   }, log);
 }
+
+// One comment on one post of the test Page, then a screenshot of it. Nothing is typed unless the
+// signed-in account is `name` and the post's author is `pageName`, so a wrong link can't comment on
+// somebody else's post.
+export async function comment(facebook, { postUrl, pageName, text, name, shot, log }) {
+  if (!postUrl || !pageName || !text) {
+    throw new Stuck('CLEANROOM_COMMENT_URL, CLEANROOM_COMMENT_PAGE_NAME and CLEANROOM_COMMENT_TEXT are all needed, so nothing was commented');
+  }
+  await facebook.open();
+  await requireOwnAccount(facebook, name);
+  await facebook.openPost(postUrl);
+  const author = await facebook.postAuthor();
+  if (author !== pageName) {
+    throw new Stuck(`the post's author is ${author ? `"${author}"` : 'unknown'}, not ${pageName}, so nothing was commented`);
+  }
+  const before = await facebook.countComments(text);
+  await facebook.typeComment(text);
+  const typed = (await facebook.commentDraft()).trim();
+  if (typed !== text) throw new Stuck(`the comment box holds "${typed}", not the comment, so it wasn't sent`);
+  await facebook.sendComment();
+  if (await facebook.countComments(text) <= before) {
+    throw new Stuck("the new comment isn't on the post; it may still have gone up");
+  }
+  log('[driver] facebook-comment: comment is on the post');
+  await facebook.screenshotComment(text, shot);
+}

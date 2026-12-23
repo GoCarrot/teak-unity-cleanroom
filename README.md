@@ -346,6 +346,7 @@ A run doesn't read these files. After remaking one, upload it as the banner or l
 * `instagram.png`, `facebook.png` and `facebook-post.png` land in `build/share-preview/<time>/` and show only the message, the composer or the post.
 * `<app>-failed.png`, in the same place, is the whole page, which can show other people's names and photos. Don't attach, upload or send it anywhere.
 * Meta changes these pages often. The controls were read on 2026-12-16.
+* Two steps for the Facebook-comment DM prototype run on their own, not through `script/share-preview`: `node web-driver/share-preview.mjs facebook-comment <out dir>` comments on one post of the test Page (set `CLEANROOM_COMMENT_URL`, `CLEANROOM_COMMENT_PAGE_NAME` and `CLEANROOM_COMMENT_TEXT`), and `messenger-read` opens the Page's Messenger thread (set `CLEANROOM_MESSENGER_THREAD`) and logs each button's title and href as Messenger gives it, the `l.facebook.com` wrapper included. `messenger-read` stops, reading nothing, if Messenger asks for a PIN or a restore. Their selectors are untested against the real pages until the first live run.
 * Tests, against local stand-ins for the sites: `cd web-driver && npm ci && npx playwright install chromium && npm test`. The first two commands are only needed once.
 
 ## Backgrounding and retry checks on a device ##

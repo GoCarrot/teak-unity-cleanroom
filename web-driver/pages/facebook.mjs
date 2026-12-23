@@ -22,6 +22,10 @@ export function facebookPage(page, { settle }) {
       `a[href="${url}"]`].join(', '));
   };
   let newPost;
+  // A comment box's name varies with who can see the comment; the markup is read from memory of
+  // 2026-12 pages, not from a run, so the first live run is what confirms these.
+  const commentBox = () => page.getByRole('textbox', { name: /^Write a (public )?comment/i }).first();
+  const commentsWith = (text) => page.locator('[aria-label^="Comment by"]').filter({ hasText: text });
 
   const pause = () => page.waitForTimeout(settle * 1000);
   const shown = (locator, timeout) => locator.waitFor({ timeout }).then(() => true, () => false);
@@ -128,6 +132,35 @@ export function facebookPage(page, { settle }) {
         }
       }
       throw new Stuck("the new post isn't on the profile; it may still have gone up");
+    },
+
+    async openPost(url) {
+      await page.setViewportSize({ width: 1280, height: 1400 });
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      await commentBox().waitFor({ timeout: 30000 });
+    },
+
+    // Who the post is by, read from the post's own heading.
+    postAuthor: async () => (await page.getByRole('article').first().getByRole('heading').first().innerText().catch(() => null))?.trim(),
+
+    countComments: (text) => commentsWith(text).count(),
+
+    async typeComment(text) {
+      await commentBox().click();
+      await page.keyboard.type(text);
+    },
+
+    commentDraft: () => commentBox().innerText(),
+
+    // Enter sends a Facebook comment.
+    async sendComment() {
+      await commentBox().press('Enter');
+      await page.waitForTimeout(3000);
+    },
+
+    async screenshotComment(text, path) {
+      await pause();
+      await commentsWith(text).last().screenshot({ path });
     },
 
     async screenshotPost(path) {
