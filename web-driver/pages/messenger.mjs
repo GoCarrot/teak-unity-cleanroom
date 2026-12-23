@@ -1,6 +1,7 @@
 // Messenger on the web: finding and working the controls. lib/messenger.mjs decides what may be done
-// with them. The chat list row and l.facebook.com links were written on 2026-12-23 without a live run;
-// the message-requests folders and template buttons were read from a live run that day.
+// with them. Run live on 2026-12-23 at be39eb6 (C-3456): the message-requests and Spam folders and the
+// template buttons. Not run live: the chat list row (that thread was in Spam), l.facebook.com links
+// (the button's URL came back unwrapped), and the same-tab link stop in opens().
 import { Stuck } from '../lib/guards.mjs';
 
 const MESSAGES = 'https://www.facebook.com/messages/';
