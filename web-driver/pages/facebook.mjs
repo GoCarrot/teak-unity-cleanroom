@@ -22,6 +22,13 @@ export function facebookPage(page, { settle }) {
       `a[href="${url}"]`].join(', '));
   };
   let newPost;
+  // A post's link opens it in a dialog named for its author, over a feed that can have comment boxes
+  // of its own, so everything about the comment is looked for inside the dialog.
+  const postDialog = page.getByRole('dialog', { name: /['’]s Post$/ });
+  // A comment box's name varies with who can see the comment. Run live on 2026-12-23 at be39eb6,
+  // the comment steps went through here.
+  const commentBox = () => postDialog.getByRole('textbox', { name: /^Write a (public )?comment/i }).first();
+  const commentsWith = (text) => postDialog.locator('[aria-label^="Comment by"]').filter({ hasText: text });
 
   const pause = () => page.waitForTimeout(settle * 1000);
   const shown = (locator, timeout) => locator.waitFor({ timeout }).then(() => true, () => false);
@@ -128,6 +135,36 @@ export function facebookPage(page, { settle }) {
         }
       }
       throw new Stuck("the new post isn't on the profile; it may still have gone up");
+    },
+
+    async openPost(url) {
+      await page.setViewportSize({ width: 1280, height: 1400 });
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      await commentBox().waitFor({ timeout: 30000 });
+    },
+
+    // Who the post is by, read from the dialog's title, "<author>'s Post".
+    postAuthor: async () => (await postDialog.getByRole('heading', { name: /['’]s Post$/ }).innerText().catch(() => null))
+      ?.trim().replace(/['’]s Post$/, ''),
+
+    countComments: (text) => commentsWith(text).count(),
+
+    async typeComment(text) {
+      await commentBox().click();
+      await page.keyboard.type(text);
+    },
+
+    commentDraft: () => commentBox().innerText(),
+
+    // Enter sends a Facebook comment.
+    async sendComment() {
+      await commentBox().press('Enter');
+      await page.waitForTimeout(3000);
+    },
+
+    async screenshotComment(text, path) {
+      await pause();
+      await commentsWith(text).last().screenshot({ path });
     },
 
     async screenshotPost(path) {

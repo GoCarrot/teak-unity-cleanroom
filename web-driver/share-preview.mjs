@@ -7,15 +7,32 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as facebook from './lib/facebook.mjs';
 import * as instagram from './lib/instagram.mjs';
+import * as messenger from './lib/messenger.mjs';
 import { PROFILE_DIR, isLoginPage, openProfile } from './lib/session.mjs';
 import { facebookPage } from './pages/facebook.mjs';
 import { instagramPage } from './pages/instagram.mjs';
+import { messengerPage } from './pages/messenger.mjs';
 
 // flow says what may be done; page works the site's controls.
 export const STEPS = {
   instagram: { flow: instagram.preview, page: instagramPage },
   facebook: { flow: facebook.preview, page: facebookPage },
-  'facebook-post': { flow: facebook.post, page: facebookPage }
+  'facebook-post': { flow: facebook.post, page: facebookPage },
+  // Run directly, `node share-preview.mjs <step> <out dir>`, with the variables each reads set. They
+  // aren't part of script/share-preview.
+  'facebook-comment': {
+    flow: (page, { name, shot, log, env }) => facebook.comment(page, {
+      postUrl: env.CLEANROOM_COMMENT_URL, pageName: env.CLEANROOM_COMMENT_PAGE_NAME,
+      text: env.CLEANROOM_COMMENT_TEXT, name, shot, log
+    }),
+    page: facebookPage
+  },
+  'messenger-read': {
+    flow: (page, { shot, log, env }) => messenger.read(page, {
+      thread: env.CLEANROOM_MESSENGER_THREAD, button: env.CLEANROOM_MESSENGER_BUTTON || undefined, shot, log
+    }),
+    page: messengerPage
+  }
 };
 
 export async function runStep(name, step, outDir, {
@@ -31,7 +48,7 @@ export async function runStep(name, step, outDir, {
   try {
     const page = context.pages()[0] ?? await context.newPage();
     try {
-      await step.flow(step.page(page, { settle }), { url, user, name: account, shot: join(outDir, `${name}.png`), log });
+      await step.flow(step.page(page, { settle }), { url, user, name: account, shot: join(outDir, `${name}.png`), log, env });
       return true;
     } catch (error) {
       const why = isLoginPage(page.url())
